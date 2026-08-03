@@ -1,0 +1,14 @@
+# 运行时目录（用户自备版权材料 / 个人存档，不入库）
+coc/mod/
+coc/rules/
+coc/build/
+coc/saves/
+coc/references/
+
+# Python
+__pycache__/
+*.pyc
+
+# 临时图片
+tmp_*.jpg
+tmp_*.png
