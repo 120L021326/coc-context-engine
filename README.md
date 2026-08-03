@@ -79,4 +79,6 @@ python coc/scripts/session_state.py archive "模组名"    # 场末归档
 
 ## 许可证
 
-尚未指定。发布前请自行选择许可证（如 MIT）并添加 `LICENSE` 文件。
+[CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/)（署名-非商业性使用）
+
+任何人可以自由复制、修改、分享本仓库内容，但必须保留署名，且**未经作者允许不得商用**。完整条款见 `LICENSE`。
