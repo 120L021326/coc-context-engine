@@ -10,6 +10,9 @@
 - **真实掷骰**（`scripts/dice.py`）：百分骰、奖励/惩罚骰、伤害骰、属性生成、目标检定与成功等级判定，绝不编造骰值。
 - **模组导入流水线**（`coc-module-import`）：PDF → 提取文本 → 大模型直接输出场景级 guide（场景文件带目的/出口，便于多轮对话主持）。
 - **会话状态管理**（`session_state.py`）：实时状态 `live.md`、场末归档、角色卡持久化。
+- **终局文本**（`coc7e-endgame`）：模组主线完成后撰写 Replay + 后日谈 + 结算的收尾仪式（少而精，非长篇小说）。
+- **工作区管理**（`coc-workspace-admin`）：CoC 工作目录的定位、迁移、合并与脚本对账（基于 `__file__` 自动推导路径，可整体移动）。
+- **docx 提取**（`extract_docx_pkg.py`）：提取 Word 版模组/资料包文本，补充 PDF 流水线。
 
 ## 目录结构
 
@@ -19,6 +22,7 @@ coc-ai-keeper/
 │   └── scripts/                  # 工具脚本（自动定位项目根，可整体移动）
 │       ├── dice.py               # CoC 7e 骰子
 │       ├── extract_module.py     # 模组 PDF → 文本（依赖 pymupdf）
+│       ├── extract_docx_pkg.py   # Word 模组包 → 文本
 │       └── session_state.py      # live.md 初始化/归档/查看
 └── skills/                       # Hermes skill 目录（拷入你的 skills 目录即可）
     ├── coc7e-keeper/
@@ -26,8 +30,13 @@ coc-ai-keeper/
     │   ├── references/           # 规则速查 + 多人模式规范
     │   ├── scripts/dice.py
     │   └── templates/            # 存档模板、调查员卡
-    └── coc-module-import/
-        └── SKILL.md              # 模组导入流程
+    ├── coc-module-import/
+    │   └── SKILL.md              # 模组导入流程
+    ├── coc7e-endgame/
+    │   ├── SKILL.md              # 终局文本（Replay+后日谈+结算）
+    │   └── references/           # 终局文本范例
+    └── coc-workspace-admin/
+        └── SKILL.md              # 工作区迁移/合并/对账
 ```
 
 ## 快速开始

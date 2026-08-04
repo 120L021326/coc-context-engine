@@ -10,20 +10,23 @@
   python session_state.py archive <模组名>  # live.md → saves/<模组名>-<日期>.md 并重置
   python session_state.py status            # 打印 live.md 内容与最后同步时间
   python session_state.py list              # 列出 saves/ 下存档与角色卡
+  python session_state.py reset             # 重置 live.md（不清角色卡）
 
 约定:
-  - live.md 位置: coc/saves/live.md（实时，每场一个）
-  - 角色卡:      coc/saves/characters/<角色名>.md（跨场永久）
-  - 场末存档:    coc/saves/<模组名>-<YYYY-MM-DD>.md
-  - 项目根（coc/）由脚本位置自动推导，可整体移动
+  - 路径自动推导：以本脚本所在目录 coc/scripts 定位 coc/，不依赖盘符
+  - live.md 位置: <coc>/saves/live.md（实时，每场一个）
+  - 角色卡:      <coc>/saves/characters/<角色名>.md（跨场永久）
+  - 场末存档:    <coc>/saves/<模组名>-<YYYY-MM-DD>.md
 """
 import argparse
 import os
 import sys
+import shutil
 from datetime import datetime
 
-COC_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SAVES_DIR = os.path.join(COC_ROOT, "saves")
+BASE = os.path.dirname(os.path.abspath(__file__))   # coc/scripts
+COC = os.path.dirname(BASE)                          # coc/
+SAVES_DIR = os.path.join(COC, "saves")
 LIVE_PATH = os.path.join(SAVES_DIR, "live.md")
 
 TEMPLATE = """# 实时状态（live）· {module}
@@ -84,10 +87,17 @@ def status():
         print(f.read())
 
 
+def reset():
+    os.makedirs(SAVES_DIR, exist_ok=True)
+    with open(LIVE_PATH, "w", encoding="utf-8") as f:
+        f.write(TEMPLATE.format(module="", ts=now(), scene="（开场后填写场景文件名）"))
+    print("live.md 已重置（角色卡未动）。")
+
+
 def list_saves():
     if not os.path.isdir(SAVES_DIR):
         sys.exit("saves/ 不存在")
-    print("saves/ 内容：")
+    print(f"saves/ 内容（{SAVES_DIR}）：")
     for root, dirs, files in os.walk(SAVES_DIR):
         for fn in sorted(files):
             p = os.path.join(root, fn)
@@ -105,6 +115,7 @@ def main():
     sub.add_parser("archive", help="归档 live.md 为场末存档").add_argument("module")
     sub.add_parser("status", help="查看 live.md")
     sub.add_parser("list", help="列出 saves/ 内容")
+    sub.add_parser("reset", help="重置 live.md 骨架（不清角色卡）")
     args = ap.parse_args()
     if args.cmd == "init":
         init_live(args.module, args.scene)
@@ -114,6 +125,8 @@ def main():
         status()
     elif args.cmd == "list":
         list_saves()
+    elif args.cmd == "reset":
+        reset()
 
 
 if __name__ == "__main__":

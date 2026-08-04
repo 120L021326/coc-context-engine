@@ -7,10 +7,9 @@
   python extract_module.py --list            # 列出 mod/ 下所有模组及提取状态
 
 约定:
-  - 模组 PDF 位于 coc/mod/<模组名>/<模组名>.pdf
-  - 提取文本输出到 coc/build/modules/<模组名>.txt
-  - 展示材料/地图位于 coc/mod/<模组名>/展示材料和地图/
-  - 项目根（coc/）由脚本位置自动推导，可整体移动
+  - 模组 PDF 位于 C:\\hermes-project\\coc\\mod\\<模组名>\\<模组名>.pdf
+  - 提取文本输出到 C:\\hermes-project\\coc\\build\\modules\\<模组名>.txt
+  - 展示材料/地图位于 C:\\hermes-project\\coc\\mod\\<模组名>\\展示材料和地图\\
 
 依赖: pip install pymupdf
 """
@@ -19,7 +18,7 @@ import os
 import re
 import sys
 
-COC_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+COC_ROOT = r"D:\hermes-project\coc"
 MOD_DIR = os.path.join(COC_ROOT, "mod")
 OUT_DIR = os.path.join(COC_ROOT, "build", "modules")
 
