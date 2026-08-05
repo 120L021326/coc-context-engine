@@ -1,65 +1,63 @@
 ---
 name: coc-workspace-admin
-description: Use when 管理 CoC 工作目录：迁移/合并工作区、脚本与索引对账。
+description: 管理 CoC AI Keeper 运行时工作区时使用，包括定位或迁移 coc 根目录、合并模组与存档、核对脚本和索引、执行环境自检。
 ---
 
-# CoC 工作目录管理（workspace admin）
+# CoC 工作区管理
 
-与 `coc7e-keeper`（主持游戏）、`coc-module-import`（导入 PDF 建 guide）互补；本 skill 管工作区本身：定位、迁移、合并、对账。
+管理 `coc7e-keeper` 的运行时目录。默认从脚本位置推导 `coc/` 根；需要覆盖时使用 `--root <路径>` 或 `COC_ROOT`。不得在脚本或 Skill 中记录固定盘符。
 
-## 规范布局（canonical layout）
+## 规范布局
 
-```
-<coc root>/
-├── mod/<模组名>/            # 模组 PDF + 展示材料和地图/（中文文件名常见，务必引号）
-├── build/guides/<模组名>/   # 场景级 guide：00-总览 + NN-场景 + 附录 + 核对笔记
-├── build/modules/<模组名>.txt  # 模组提取文本
-├── build/extracted/         # 规则书提取文本（keeper_01~16 等）
-├── references/adventures/索引.md  # 模组登记表（唯一登记处）
-├── saves/live.md            # 实时状态（场景指针/线索/调查员简表）
-├── saves/<模组名>-<日期>.md # 场末存档
-├── saves/characters/<角色名>.md  # 角色卡（跨模组永久）
-└── scripts/                 # dice.py, extract_module.py, extract_docx_pkg.py, session_state.py
-```
-
-2026-08-04 起 canonical 位置 = `D:\hermes-project\coc`（C 盘副本已删）。**位置是状态**：以记忆条目 + 现场 `ls` 为准，不要在其他文件里硬编码盘符。
-
-## 迁移/合并流程（两个 coc 目录合一）
-
-1. **先摸清两边**：`find <src> -maxdepth 3 | sort` 看全貌；`du -sh` 看体积；分别读两边 `scripts/` 与 `references/adventures/索引.md` 判断哪边是主目录（内容全的一边为基底）。
-2. **复制模组资产**：`mod/<模组名>/`、`build/modules/<模组名>.txt`、`build/guides/<模组名>/` 逐项 `cp -r`（中文路径必须加引号）。
-3. **脚本对账**：`diff` 同名脚本；保留功能全的版本，但把硬编码路径改成可移植版（见下节）。
-4. **索引合并**：以主目录索引为基底 `patch` 追加新模组行；保留原文件换行风格（CRLF 文件 patch 会自动保留）。
-5. **验证**（删源之前必做）：两边文件数、体积一致（`find -type f | wc -l`、`du -sh`）；跑一次 `python scripts/session_state.py list` 自检路径推导。
-6. **确认无误才删源**：`rm -rf <源目录>`，删除后 `ls` 确认不存在。
-7. **更新记忆**：工作目录条目改写为新盘符，否则下次会话仍找旧盘。
-
-## 脚本对账：session_state.py 可移植路径模式
-
-陷阱：旧版把路径硬编码（如 `SAVES_DIR = r"D:\hermes-project\coc\saves"`），盘符一变就废、还误导新会话。
-正确模式（基于 `__file__` 自动推导，放哪都能跑）：
-
-```python
-BASE = os.path.dirname(os.path.abspath(__file__))   # coc/scripts
-COC = os.path.dirname(BASE)                          # coc/
-SAVES_DIR = os.path.join(COC, "saves")
-LIVE_PATH = os.path.join(SAVES_DIR, "live.md")
+```text
+coc/
+├── mod/<模组名>/
+├── build/modules/<模组名>.txt
+├── build/guides/<模组名>/
+├── build/extracted/
+├── references/adventures/索引.md
+├── saves/live.md
+├── saves/<模组名>-<日期>.md
+├── saves/characters/<角色名>.md
+└── scripts/
 ```
 
-功能面：`init <模组名>` / `archive <模组名>` / `status` / `list` / `reset`；`archive` 同日已存在时加 `-HHMM` 后缀防覆盖。合并版已落在 `D:\hermes-project\coc\scripts\session_state.py`。
+## 定位与自检
 
-## 验证命令速查
+从仓库根运行：
 
 ```bash
-find <dir> -type f | wc -l          # 文件数对比
-du -sh <dir>                        # 体积对比
-python scripts/session_state.py list  # 自检：正确列出 saves/ 内容即路径推导 OK
+python coc/scripts/doctor.py
+python coc/scripts/session_state.py list
 ```
 
-## 陷阱
+若只拿到独立的 `coc/` 目录，可在任意位置运行其中的脚本；脚本会用 `__file__` 定位根目录。不要依赖当前工作目录猜测盘符。
 
-- git-bash 用 `/d/...` 路径访问 D 盘；中文文件名/目录一律加引号。
-- 删源目录是危险操作：**先完整验证再删**；删除后必须 `ls` 确认。
-- 迁移完成后立刻更新记忆，否则后续会话仍按旧盘符找文件。
-- 主持类 skill（coc7e-keeper）内部用相对路径 `coc/...`（cwd = coc 父目录），迁移盘符不影响它们——不需要改 skill，只改记忆。
-- 规则书/角色卡/存档可能只存在于主目录（旧盘），迁移前 `find` 全貌，别漏 `saves/characters/`。
+## 迁移
+
+1. 只读列出源目录和目标目录的文件、数量与总体积。
+2. 以内容完整的一边为目标基底。
+3. 分别复制 `coc/mod/`、`coc/build/`、`coc/references/`、`coc/saves/`；同名文件先比较内容，不盲目覆盖。
+4. 保留目标的 canonical `coc/scripts/`，除非已逐个比较并确认源脚本更新。
+5. 合并 `coc/references/adventures/索引.md`，不要复制出第二份索引。
+6. 运行 `doctor.py`、测试骰子，并列出存档。
+7. 比较迁移前后的文件数和体积。只有用户明确授权时才能删除源目录。
+
+## 合并规则
+
+- 角色卡：同名时保留双方，先人工比较 HP、SAN、物品和成长标记。
+- `live.md`：只能选一份作为当前会话；另一份改名归档。
+- 场末存档：同名时保留双方并添加时间后缀。
+- guide：按模组整体比较；禁止把两种版本的场景文件静默混在一起。
+- 提取文本和正版材料：通过文件大小或哈希核对，避免不完整复制。
+
+## 路径实现约定
+
+所有运行时脚本复用 `coc/scripts/runtime_paths.py`：显式 `--root` 优先，其次 `COC_ROOT`，最后使用脚本所在目录。新增脚本也必须遵守这一规则。
+
+## 安全边界
+
+- 中文和带空格路径始终使用引号。
+- 删除前必须验证解析后的绝对路径位于用户指定的源目录中。
+- 不删除角色卡、存档、正版 PDF 或展示材料来“解决冲突”。
+- 迁移结果尚未验证时，保留源目录。

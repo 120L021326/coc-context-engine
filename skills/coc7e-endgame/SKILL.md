@@ -1,6 +1,6 @@
 ---
 name: coc7e-endgame
-description: CoC 模组结局后撰写终局文本（Replay+后日谈+结算）时加载。触发：模组主线完成、一盘游戏跑完、场末收尾。
+description: 在 CoC 模组主线已经完成、一盘游戏正式结束时撰写终局 Replay、后日谈和真实结算。普通场景切换、中场或未完结场末不得使用。
 ---
 
 # CoC 7e 终局文本（Endgame Replay）
@@ -45,7 +45,7 @@ description: CoC 模组结局后撰写终局文本（Replay+后日谈+结算）�
 
 ## 参考范例
 
-哈索恩山终局完整示例（数据源：`saves/哈索恩山-2026-08-03-2040.md`）见 `references/示例-哈索恩山终局.md`。
+哈索恩山终局完整示例（数据源：`coc/saves/哈索恩山-2026-08-03-2040.md`）见 `references/示例-哈索恩山终局.md`。
 
 ## 与 coc7e-keeper 的关系
 

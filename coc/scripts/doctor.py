@@ -1,0 +1,78 @@
+#!/usr/bin/env python3
+"""Diagnose a CoC AI Keeper checkout or deployed runtime."""
+
+from __future__ import annotations
+
+import argparse
+import importlib.util
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+from runtime_paths import get_coc_root
+
+
+def check(condition: bool, ok: str, error: str, errors: list[str]) -> None:
+    if condition:
+        print(f"[OK] {ok}")
+    else:
+        print(f"[ERROR] {error}")
+        errors.append(error)
+
+
+def warn(condition: bool, ok: str, warning: str) -> None:
+    print(f"[OK] {ok}" if condition else f"[WARN] {warning}")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="检查 CoC AI Keeper 运行环境")
+    parser.add_argument(
+        "--root",
+        help="coc 运行时根；默认由脚本位置推导，也可使用 COC_ROOT 环境变量",
+    )
+    args = parser.parse_args()
+    root = get_coc_root(args.root)
+    scripts = root / "scripts"
+    errors: list[str] = []
+
+    print(f"CoC root: {root}")
+    check(root.is_dir(), "运行时根存在", f"运行时根不存在: {root}", errors)
+    for name in (
+        "dice.py",
+        "extract_module.py",
+        "extract_docx_pkg.py",
+        "session_state.py",
+        "runtime_paths.py",
+    ):
+        check((scripts / name).is_file(), f"scripts/{name}", f"缺少 scripts/{name}", errors)
+
+    warn(sys.version_info >= (3, 10), f"Python {sys.version.split()[0]}", "建议使用 Python 3.10+")
+    warn(importlib.util.find_spec("fitz") is not None, "PyMuPDF 已安装", "未安装 PyMuPDF；PDF 提取不可用")
+    for directory in ("mod", "build", "saves"):
+        warn((root / directory).is_dir(), f"coc/{directory}/ 已存在", f"coc/{directory}/ 尚未创建（首次使用时可创建）")
+
+    dice_script = scripts / "dice.py"
+    if dice_script.is_file():
+        environment = os.environ.copy()
+        environment["PYTHONIOENCODING"] = "utf-8"
+        completed = subprocess.run(
+            [sys.executable, str(dice_script), "--roll", "1d100", "--target", "55"],
+            capture_output=True,
+            env=environment,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+        )
+        check(completed.returncode == 0, "骰子脚本冒烟测试", "骰子脚本执行失败", errors)
+
+    if errors:
+        print(f"\n诊断失败：{len(errors)} 个错误。")
+        return 1
+    print("\n诊断通过；WARN 项不会阻止其他功能使用。")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

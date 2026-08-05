@@ -1,108 +1,141 @@
 #!/usr/bin/env python3
-"""CoC 模组 PDF → 文本提取脚本。
+"""Extract a CoC module PDF into page-marked UTF-8 text."""
 
-用法:
-  python extract_module.py "模组名"          # 从 mod/<模组名>/<模组名>.pdf 提取
-  python extract_module.py "模组名" --all    # 提取后同时列出章节边界供人工确认
-  python extract_module.py --list            # 列出 mod/ 下所有模组及提取状态
+from __future__ import annotations
 
-约定:
-  - 模组 PDF 位于 C:\\hermes-project\\coc\\mod\\<模组名>\\<模组名>.pdf
-  - 提取文本输出到 C:\\hermes-project\\coc\\build\\modules\\<模组名>.txt
-  - 展示材料/地图位于 C:\\hermes-project\\coc\\mod\\<模组名>\\展示材料和地图\\
-
-依赖: pip install pymupdf
-"""
 import argparse
-import os
 import re
 import sys
+from pathlib import Path
 
-COC_ROOT = r"D:\hermes-project\coc"
-MOD_DIR = os.path.join(COC_ROOT, "mod")
-OUT_DIR = os.path.join(COC_ROOT, "build", "modules")
+from runtime_paths import get_coc_root, validate_component
 
 
-def find_pdf(mod_name):
-    """在 mod/<name>/ 下找 PDF（容忍文件名不完全等于目录名）。"""
-    d = os.path.join(MOD_DIR, mod_name)
-    if not os.path.isdir(d):
-        return None, f"模组目录不存在: {d}"
-    pdfs = [f for f in os.listdir(d) if f.lower().endswith(".pdf")]
+CHAPTER_PATTERN = re.compile(
+    r"(?:Chapter\s+\d+|第[一二三四五六七八九十百]+[章节])\s*[：: ]*([^\n]{0,40})",
+    re.IGNORECASE,
+)
+
+
+def find_pdf(mod_name: str, coc_root: Path) -> tuple[Path | None, str | None]:
+    """Find a PDF under ``mod/<name>/``, preferring an exact stem match."""
+
+    try:
+        mod_name = validate_component(mod_name, "模组名")
+    except ValueError as exc:
+        return None, str(exc)
+    module_dir = coc_root / "mod" / mod_name
+    if not module_dir.is_dir():
+        return None, f"模组目录不存在: {module_dir}"
+    pdfs = sorted(
+        (path for path in module_dir.iterdir() if path.is_file() and path.suffix.lower() == ".pdf"),
+        key=lambda path: path.name.casefold(),
+    )
     if not pdfs:
-        return None, f"{d} 下没有 PDF 文件"
-    # 优先精确匹配目录名
-    exact = [f for f in pdfs if os.path.splitext(f)[0] == mod_name]
-    pick = exact[0] if exact else pdfs[0]
-    return os.path.join(d, pick), None
+        return None, f"{module_dir} 下没有 PDF 文件"
+    exact = [path for path in pdfs if path.stem == mod_name]
+    return (exact[0] if exact else pdfs[0]), None
 
 
-def extract(mod_name, verbose=False):
-    import fitz  # pymupdf
+def chapter_candidates(text: str) -> list[tuple[int, str]]:
+    candidates: list[tuple[int, str]] = []
+    for match in CHAPTER_PATTERN.finditer(text):
+        page = text[: match.start()].count("@@p") or 1
+        line = match.group(0).strip().replace("\n", " ")[:60]
+        candidates.append((page, line))
+    return candidates
 
-    pdf_path, err = find_pdf(mod_name)
-    if err:
-        print(f"错误: {err}")
+
+def extract(mod_name: str, coc_root: Path, show_chapters: bool = False) -> int:
+    try:
+        import fitz
+    except ImportError:
+        print(
+            "错误: 缺少 PyMuPDF。请运行 `python -m pip install -r requirements.txt`。",
+            file=sys.stderr,
+        )
+        return 2
+
+    pdf_path, error = find_pdf(mod_name, coc_root)
+    if error:
+        print(f"错误: {error}", file=sys.stderr)
         return 1
+    assert pdf_path is not None
 
-    doc = fitz.open(pdf_path)
-    pages = []
-    for p in range(len(doc)):
-        pages.append(f"\n@@p{p+1}@@\n" + doc[p].get_text())
+    pages: list[str] = []
+    with fitz.open(pdf_path) as document:
+        for index, page in enumerate(document, start=1):
+            pages.append(f"\n@@p{index}@@\n{page.get_text()}")
+        page_count = len(document)
 
-    os.makedirs(OUT_DIR, exist_ok=True)
-    out_path = os.path.join(OUT_DIR, f"{mod_name}.txt")
-    with open(out_path, "w", encoding="utf-8") as f:
-        f.write("".join(pages))
+    output_dir = coc_root / "build" / "modules"
+    output_dir.mkdir(parents=True, exist_ok=True)
+    output_path = output_dir / f"{validate_component(mod_name, '模组名')}.txt"
+    full_text = "".join(pages)
+    output_path.write_text(full_text, encoding="utf-8")
 
     print(f"已提取: {pdf_path}")
-    print(f"页数: {len(doc)}")
-    print(f"输出: {out_path} ({os.path.getsize(out_path)} bytes)")
-
-    if verbose or True:
-        # 自动找章节边界（Chapter N / 第X章 标题行）
-        full = "".join(pages)
+    print(f"页数: {page_count}")
+    print(f"输出: {output_path} ({output_path.stat().st_size} bytes)")
+    if show_chapters:
         print("\n=== 章节边界候选 ===")
-        for m in re.finditer(r"(?:Chapter\s+\d+|第[一二三四五六七八九十百]+[章节])\s*[：: ]*([^\n]{0,40})", full):
-            page = full[: m.start()].count("@@p")
-            line = m.group(0).strip().replace("\n", " ")[:60]
-            print(f"  p{page+1}: {line}")
+        candidates = chapter_candidates(full_text)
+        if not candidates:
+            print("  （未识别到显式章节标题）")
+        for page, line in candidates:
+            print(f"  p{page}: {line}")
     return 0
 
 
-def list_mods():
-    if not os.path.isdir(MOD_DIR):
-        print("mod/ 目录不存在")
-        return
-    print("mod/ 下的模组:")
-    for name in sorted(os.listdir(MOD_DIR)):
-        d = os.path.join(MOD_DIR, name)
-        if not os.path.isdir(d):
-            continue
-        pdfs = [f for f in os.listdir(d) if f.lower().endswith(".pdf")]
-        extracted = os.path.exists(os.path.join(OUT_DIR, f"{name}.txt"))
-        imgs = []
-        img_dir = os.path.join(d, "展示材料和地图")
-        if os.path.isdir(img_dir):
-            imgs = [f for f in os.listdir(img_dir) if f.lower().endswith((".png", ".jpg", ".jpeg", ".webp"))]
-        status = "已提取" if extracted else "未提取"
-        print(f"  - {name} [PDF: {len(pdfs)} | 图片: {len(imgs)} | {status}]")
-
-
-def main():
-    ap = argparse.ArgumentParser(description="CoC 模组 PDF 提取")
-    ap.add_argument("mod_name", nargs="?", help="模组名（对应 mod/<模组名>/ 目录）")
-    ap.add_argument("--list", action="store_true", help="列出所有模组")
-    args = ap.parse_args()
-
-    if args.list:
-        list_mods()
+def list_modules(coc_root: Path) -> int:
+    module_dir = coc_root / "mod"
+    output_dir = coc_root / "build" / "modules"
+    if not module_dir.is_dir():
+        print(f"mod/ 目录不存在: {module_dir}")
         return 0
+    print(f"mod/ 下的模组（{module_dir}）：")
+    for directory in sorted(
+        (path for path in module_dir.iterdir() if path.is_dir()),
+        key=lambda path: path.name.casefold(),
+    ):
+        pdf_count = sum(1 for path in directory.iterdir() if path.suffix.lower() == ".pdf")
+        image_dir = directory / "展示材料和地图"
+        image_count = (
+            sum(
+                1
+                for path in image_dir.iterdir()
+                if path.is_file() and path.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"}
+            )
+            if image_dir.is_dir()
+            else 0
+        )
+        status = "已提取" if (output_dir / f"{directory.name}.txt").exists() else "未提取"
+        print(f"  - {directory.name} [PDF: {pdf_count} | 图片: {image_count} | {status}]")
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="CoC 模组 PDF 提取")
+    parser.add_argument("mod_name", nargs="?", help="模组名（对应 coc/mod/<模组名>/）")
+    parser.add_argument("--list", action="store_true", help="列出所有模组")
+    parser.add_argument("--all", action="store_true", help="提取后列出章节边界候选")
+    parser.add_argument(
+        "--root",
+        help="coc 运行时根；默认由脚本位置推导，也可使用 COC_ROOT 环境变量",
+    )
+    return parser
+
+
+def main() -> int:
+    parser = build_parser()
+    args = parser.parse_args()
+    root = get_coc_root(args.root)
+    if args.list:
+        return list_modules(root)
     if not args.mod_name:
-        ap.print_help()
-        return 1
-    return extract(args.mod_name)
+        parser.error("请提供模组名，或使用 --list")
+    return extract(args.mod_name, root, show_chapters=args.all)
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    raise SystemExit(main())

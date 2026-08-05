@@ -1,0 +1,2 @@
+# PDF extraction; all other runtime tools use the Python standard library.
+PyMuPDF>=1.24,<2
