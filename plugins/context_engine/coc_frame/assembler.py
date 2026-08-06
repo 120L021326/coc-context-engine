@@ -162,17 +162,29 @@ class FrameAssembler:
         return preamble + "".join(blocks) + "</coc-context-frame>", labels
 
     def _route_body(self, state: ContextState, incoming_text: str) -> tuple[str, list[str]]:
-        scene_path = self.store.resolve_scene(state.module, state.scene, must_exist=True)
-        paths: list[Path] = [scene_path]
+        scene_groups = state.scene_groups()
+        route_groups = {
+            scene: {
+                "players": group.get("players", []),
+                "phase": group.get("phase", "exploration"),
+                "active_npcs": group.get("active_npcs", []),
+            }
+            for scene, group in scene_groups.items()
+        }
+        paths: list[Path] = [
+            self.store.resolve_scene(state.module, scene, must_exist=True)
+            for scene in sorted(scene_groups, key=str.casefold)
+        ]
         note = self.store.guide_dir(state.module) / "核对笔记.md"
         if note.is_file():
             paths.append(note)
         for bundle in select_rule_bundles(state, incoming_text):
             paths.append(rule_path(self.repository_root, bundle))
-        for npc in state.active_npcs:
-            npc_path = self._npc_path(state, npc)
-            if npc_path:
-                paths.append(npc_path)
+        for group in scene_groups.values():
+            for npc in group.get("active_npcs", []):
+                npc_path = self._npc_path(state, npc)
+                if npc_path:
+                    paths.append(npc_path)
 
         blocks: list[str] = []
         labels: list[str] = []
@@ -185,9 +197,13 @@ class FrameAssembler:
             label, text = self._source_block(path, required=True)  # type: ignore[misc]
             labels.append(label)
             blocks.append(text)
-        preamble = f"""<coc-context-frame tier="route" module={json.dumps(state.module, ensure_ascii=False)} scene={json.dumps(state.scene, ensure_ascii=False)} phase={json.dumps(state.phase, ensure_ascii=False)}>
-本帧只包含当前场景、当前阶段完整规则和当前角色资料。
-旧场景内容不在本轮上下文中。以场景目的和出口控制推进。
+        preamble = f"""<coc-context-frame tier="route" module={json.dumps(state.module, ensure_ascii=False)}>
+===== SCENE GROUPS =====
+{_stable_json(route_groups)}
+
+本帧只包含所有仍有活动调查员的当前场景、各场景阶段完整规则和当前角色资料。
+已经无人停留的旧场景不在本轮上下文中。分头行动时按 scene_groups 分组主持，
+不得把一个场景中的人物、威胁或未公开信息串到另一场景。
 """
         return preamble + "".join(blocks) + "</coc-context-frame>", labels
 
@@ -237,21 +253,22 @@ class FrameAssembler:
                 canonical_labels.append(label)
                 canonical_blocks.append(text)
         canonical_body = """<coc-context-frame tier="canonical" lifecycle="preparing">
-这是开局准备大厅。只处理模组目录、角色选择/创建和存档恢复；不得开始剧情，
+这是开局准备大厅。必须先确认 play_mode 是 solo 还是 multiplayer，再处理模组目录、
+角色选择/创建和存档恢复；玩家尚未选择模式时要主动询问。不得开始剧情，
 不得加载或猜测模组总览、入口场景、NPC 秘密和模组真相。
 """ + "".join(canonical_blocks) + "</coc-context-frame>"
 
         creation_requested = preparation.character_creation or (
             "character-creation" in infer_rule_bundles(incoming_text)
         )
-        route_paths = (
-            [
+        route_paths = []
+        if preparation.play_mode == "multiplayer":
+            route_paths.append(rule_path(self.repository_root, "multiplayer"))
+        if creation_requested:
+            route_paths.extend([
                 rule_path(self.repository_root, "character-creation"),
                 rule_path(self.repository_root, "skills"),
-            ]
-            if creation_requested
-            else []
-        )
+            ])
         route_blocks: list[str] = []
         route_labels: list[str] = []
         for path in route_paths:
@@ -414,6 +431,8 @@ class FrameAssembler:
                 )
             raise ContextAssemblyError(
                 "当前没有活动跑团或准备大厅。这是 bootstrap 状态：不要开始剧情；"
+                "先主动询问玩家要进行 solo 还是 multiplayer 跑团，并用 "
+                "coc_context_prepare_session(play_mode=...) 记录；"
                 "按玩家意图使用 coc_context_list_modules、"
                 "coc_context_list_characters、coc_context_list_saves，或调用 "
                 "coc_context_prepare_session 记录模组/角色选择；"
@@ -454,12 +473,33 @@ class FrameAssembler:
         ]
         dynamic_sources, dynamic_labels = self._dynamic_sources(state)
         tool_trace = current_turn_tool_trace(request_messages, incoming_text)
-        state_json = _stable_json(state.to_dict())
+        state_json = _stable_json(state.context_view())
+        multiplayer_guard = ""
+        if state.play_mode == "multiplayer":
+            multiplayer_guard = """
+===== MULTIPLAYER ADVANCE GUARD =====
+ACTION GATE 是推进世界时间的强制门禁。collecting 时只能登记/修改角色动作、澄清意图，
+或提醒 missing_players；不得结算动作后果、让 NPC/怪物行动、移动角色、切换场景或进入下一周期。
+正常流程只用两个高层入口：
+1. 当前输入包含多名角色且已能确定完整结果（例如“甲去灯塔，乙留下”）时，直接调用一次
+   coc_context_resolve_cycle(actions + movements/route_updates + commit + resolution_summary)。
+2. 仍缺角色或需要骰点时，只调用一次 coc_context_submit_actions 批量登记当前输入；若返回
+   missing_players 就停止工具并追问，若自动进入 resolving，则完成必要骰点后只调用一次
+   coc_context_resolve_cycle（此时不再传 actions）。
+不要例行调用 coc_context_status，不要调用 list_modules/search_files/终端查找活动局场景；ROUTING STATE
+和已加载当前场景 SOURCE 是权威信息，移动目标直接使用场景 guide“出口”中的文件名或唯一别名。
+coc_context_resolve_cycle 成功后停止调用一切工具，在最终回复中原样输出 required_delivery；
+Hermes 确认玩家已看到后才进入下一周期。action_cycle/move_players/set_route/commit 是纠错兼容入口，
+不用于正常串联流程。
+completion_pending=true 时，不得把 CURRENT PLAYER INPUT 再登记到新周期，也不得声称任何角色缺席下一轮。
+角色分处不同场景也仍属于同一行动周期：先收齐全体，再分别结算各场景。
+"""
         volatile_fixed = f"""<coc-context-frame tier="volatile">
 以下内容频繁变化；ROUTING STATE 是路由与游戏动态事实的权威源，优先于 live.md 和对话措辞。
 
 ===== ROUTING STATE =====
 {state_json}
+{multiplayer_guard}
 {dynamic_sources}
 ===== CURRENT TURN TOOL TRACE =====
 {tool_trace or '（无）'}

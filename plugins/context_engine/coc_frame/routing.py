@@ -56,6 +56,11 @@ def infer_rule_bundles(text: str) -> set[str]:
 
 def select_rule_bundles(state: ContextState, incoming_text: str) -> list[str]:
     selected = set(PHASE_RULES.get(state.phase, ()))
+    for scene_state in state.scene_states.values():
+        if isinstance(scene_state, dict):
+            selected.update(PHASE_RULES.get(str(scene_state.get("phase", "")), ()))
+    if state.play_mode == "multiplayer":
+        selected.add("multiplayer")
     selected.update(state.rule_bundles)
     selected.update(infer_rule_bundles(incoming_text))
     selected.discard("core-check")  # core-check lives in the canonical frame.
@@ -71,4 +76,3 @@ def rule_path(repository_root: Path, bundle: str) -> Path:
     except KeyError as exc:
         raise ValueError(f"未知规则包: {bundle}") from exc
     return repository_root / Path(relative)
-

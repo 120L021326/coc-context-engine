@@ -76,6 +76,14 @@ class ContextFrameFixture(unittest.TestCase):
         (character / "state.json").write_text(
             json.dumps({"hp": 11, "san": 58}, ensure_ascii=False), encoding="utf-8"
         )
+        second_character = self.coc_root / "saves" / "characters" / "阿瑟"
+        second_character.mkdir(parents=True)
+        (second_character / "core.md").write_text(
+            "SECOND-CHARACTER-CORE", encoding="utf-8"
+        )
+        (second_character / "state.json").write_text(
+            json.dumps({"hp": 10, "san": 50}, ensure_ascii=False), encoding="utf-8"
+        )
         live = """# 实时状态（live）· 测试模组
 
 > 最后同步：2026-08-05 20:10 ｜ 场景指针：01-旧场景.md
@@ -118,6 +126,14 @@ class ContextFrameFixture(unittest.TestCase):
             budget_tokens=100_000,
         )
 
+    def restart_multiplayer(self):
+        self.store.close_session(confirm=True)
+        return self.store.start_session(
+            "测试模组",
+            play_mode="multiplayer",
+            active_players=["林雁", "阿瑟"],
+        )
+
 
 class ContextFrameTests(ContextFrameFixture):
     def test_keeper_prompts_delegate_loaded_sources_to_context_engine(self):
@@ -138,10 +154,14 @@ class ContextFrameTests(ContextFrameFixture):
         self.assertIn("coc_context_prepare_session", skill)
         self.assertIn("coc_context_begin_session", skill)
         self.assertIn("coc_context_save_session", skill)
+        self.assertIn("coc_context_submit_actions", skill)
+        self.assertIn("coc_context_resolve_cycle", skill)
         self.assertIn("## manifest.json 规范", import_skill)
         self.assertIn("禁止再用 `skill_view`、`read_file`", soul)
         self.assertIn("`coc_context_transition_scene`", soul)
         self.assertIn("`coc_context_save_session`", soul)
+        self.assertIn("`coc_context_submit_actions`", soul)
+        self.assertIn("`coc_context_resolve_cycle`", soul)
 
     def test_example_manifest_points_to_existing_entry_scene(self):
         example = REPO_ROOT / "examples" / "雾港来信"
@@ -230,6 +250,462 @@ class ContextFrameTests(ContextFrameFixture):
         self.assertEqual(first[2], second[2])
         self.assertEqual(first[2]["content"].count("COMBAT-RULE-EXACT"), 1)
         self.assertEqual(second[2]["content"].count("COMBAT-RULE-EXACT"), 1)
+
+    def test_play_mode_must_be_explicit_and_multiplayer_rule_loads_automatically(self):
+        self.store.close_session(confirm=True)
+        prepared = json.loads(
+            self.engine.handle_tool_call(
+                "coc_context_prepare_session",
+                {"module": "测试模组", "active_players": ["林雁", "阿瑟"]},
+            )
+        )
+        self.assertEqual(prepared["result"]["missing"], ["play_mode"])
+        lobby = self.select("开始吧")
+        lobby_text = "\n".join(str(message.get("content", "")) for message in lobby)
+        self.assertIn("主动询问", lobby_text)
+        self.assertNotIn("MULTIPLAYER-RULE", lobby_text)
+
+        ready = json.loads(
+            self.engine.handle_tool_call(
+                "coc_context_prepare_session", {"play_mode": "multiplayer"}
+            )
+        )
+        self.assertEqual(ready["result"]["status"], "ready")
+        begun = json.loads(
+            self.engine.handle_tool_call("coc_context_begin_session", {})
+        )
+        self.assertTrue(begun["ok"])
+        self.assertEqual(begun["state"]["play_mode"], "multiplayer")
+        self.assertEqual(begun["state"]["rule_bundles"], [])
+
+        first = self.select("【林雁】我观察门口")
+        second = self.select("【阿瑟】我检查桌面")
+        self.assertEqual(first[2], second[2])
+        self.assertEqual(first[2]["content"].count("MULTIPLAYER-RULE"), 1)
+        self.assertIn("MULTIPLAYER ADVANCE GUARD", first[3]["content"])
+
+    def test_two_characters_in_solo_mode_do_not_enable_multiplayer_rules(self):
+        self.store.close_session(confirm=True)
+        self.store.start_session(
+            "测试模组",
+            play_mode="solo",
+            active_players=["林雁", "阿瑟"],
+        )
+        selected = self.select("我控制两名调查员")
+        self.assertNotIn("MULTIPLAYER-RULE", selected[2]["content"])
+
+    def test_multiplayer_action_gate_blocks_progress_until_every_pc_declares(self):
+        state = self.restart_multiplayer()
+        self.assertEqual(state.phase, "exploration")
+        with self.assertRaises(ValueError) as blocked_move:
+            self.store.transition_scene("02-新场景.md")
+        self.assertIn("收齐全体动作", str(blocked_move.exception))
+        with self.assertRaises(ValueError) as blocked_phase:
+            self.store.set_route(phase="combat")
+        self.assertIn("begin_resolution", str(blocked_phase.exception))
+        with self.assertRaises(ValueError) as blocked_fact:
+            self.store.commit(known_clues_add=["过早推进的线索"])
+        self.assertIn("collecting", str(blocked_fact.exception))
+
+        first = self.store.update_action_cycle(
+            "declare", character="林雁", action="检查旧门"
+        )
+        self.assertEqual(first["action_gate"]["missing_players"], ["阿瑟"])
+        with self.assertRaises(ValueError) as incomplete:
+            self.store.update_action_cycle("begin_resolution")
+        self.assertIn("阿瑟", str(incomplete.exception))
+
+        self.store.update_action_cycle(
+            "declare", character="阿瑟", action="守住走廊"
+        )
+        begun = self.store.update_action_cycle("begin_resolution")
+        self.assertEqual(begun["action_gate"]["status"], "resolving")
+        batch = begun["action_gate"]["last_resolved"]
+        self.assertEqual(
+            batch["by_scene"]["01-旧场景.md"]["actions"],
+            {"林雁": "检查旧门", "阿瑟": "守住走廊"},
+        )
+        self.store.commit(known_clues_add=["结算后线索"])
+
+        pending = self.store.update_action_cycle(
+            "complete",
+            resolution_summary="林雁发现门锁划痕；阿瑟守住走廊，没有遭遇袭击。",
+        )
+        self.assertEqual(pending["action_gate"]["number"], 1)
+        self.assertEqual(pending["action_gate"]["status"], "resolving")
+        self.assertTrue(pending["action_gate"]["completion_pending"])
+        with self.assertRaises(ValueError) as duplicate_next_cycle:
+            self.store.update_action_cycle(
+                "declare", character="阿瑟", action="再次守住走廊"
+            )
+        self.assertIn("统一结算", str(duplicate_next_cycle.exception))
+        self.assertTrue(
+            self.store.finalize_action_cycle_delivery(
+                "林雁发现门锁划痕；阿瑟守住走廊，没有遭遇袭击。"
+            )
+        )
+        completed = self.store.load().context_view()
+        self.assertEqual(completed["action_gate"]["number"], 2)
+        self.assertEqual(
+            completed["action_gate"]["missing_players"], ["林雁", "阿瑟"]
+        )
+
+    def test_split_party_loads_every_live_scene_and_keeps_routes_separate(self):
+        self.restart_multiplayer()
+        self.store.update_action_cycle("declare", character="林雁", action="下楼")
+        self.store.update_action_cycle("declare", character="阿瑟", action="留守")
+        self.store.update_action_cycle("begin_resolution")
+        moved = self.store.move_players(
+            ["林雁"],
+            "02-新场景.md",
+            expected_scene="01-旧场景.md",
+        )
+        self.assertEqual(moved.player_locations["林雁"], "02-新场景.md")
+        self.assertEqual(moved.player_locations["阿瑟"], "01-旧场景.md")
+        self.assertEqual(set(moved.scene_groups()), {"01-旧场景.md", "02-新场景.md"})
+
+        with self.assertRaises(ValueError) as ambiguous:
+            self.store.set_route(phase="combat")
+        self.assertIn("必须显式指定 scene", str(ambiguous.exception))
+        self.store.set_route(scene="01-旧场景.md", phase="combat")
+        self.store.commit(
+            scene_summaries={
+                "01-旧场景.md": "阿瑟在走廊遭遇威胁",
+                "02-新场景.md": "林雁进入地下区域",
+            }
+        )
+
+        selected = self.select("继续统一结算")
+        route = selected[2]["content"]
+        self.assertEqual(route.count("OLD-SCENE-UNIQUE"), 1)
+        self.assertEqual(route.count("NEW-SCENE-UNIQUE"), 1)
+        self.assertEqual(route.count("MULTIPLAYER-RULE"), 1)
+        self.assertEqual(route.count("COMBAT-RULE-EXACT"), 1)
+        volatile = selected[3]["content"]
+        self.assertIn('"林雁": "02-新场景.md"', volatile)
+        self.assertIn('"阿瑟": "01-旧场景.md"', volatile)
+        self.assertIn("阿瑟在走廊遭遇威胁", volatile)
+        live = (self.coc_root / "saves" / "live.md").read_text(encoding="utf-8")
+        self.assertIn("| 林雁 | 02-新场景.md |", live)
+        self.assertIn("| 阿瑟 | 01-旧场景.md |", live)
+
+        with self.assertRaises(ValueError) as split_transition:
+            self.store.transition_scene("02-新场景.md")
+        self.assertIn("分头行动", str(split_transition.exception))
+
+    def test_action_cycle_complete_requires_committed_dialogue(self):
+        self.restart_multiplayer()
+        self.store.update_action_cycle("declare", character="林雁", action="调查")
+        self.store.update_action_cycle("declare", character="阿瑟", action="警戒")
+        self.store.update_action_cycle("begin_resolution")
+        messages = [{"role": "user", "content": "两人的动作都已结算"}]
+        rejected = json.loads(
+            self.engine.handle_tool_call(
+                "coc_context_action_cycle",
+                {"operation": "complete"},
+                messages=messages,
+            )
+        )
+        self.assertFalse(rejected["ok"])
+        self.assertIn("coc_context_commit", rejected["error"])
+        committed = json.loads(
+            self.engine.handle_tool_call("coc_context_commit", {}, messages=messages)
+        )
+        self.assertTrue(committed["ok"])
+        completed = json.loads(
+            self.engine.handle_tool_call(
+                "coc_context_action_cycle",
+                {
+                    "operation": "complete",
+                    "resolution_summary": "林雁完成调查；阿瑟保持警戒。",
+                },
+                messages=messages,
+            )
+        )
+        self.assertTrue(completed["ok"])
+        self.assertEqual(completed["result"]["action_gate"]["number"], 1)
+        self.assertTrue(
+            completed["result"]["action_gate"]["completion_pending"]
+        )
+        self.engine.on_turn_complete(
+            messages
+            + [
+                {
+                    "role": "assistant",
+                    "content": "林雁完成调查；阿瑟保持警戒。",
+                }
+            ],
+            failed=False,
+            interrupted=False,
+        )
+        self.assertEqual(self.store.load().action_gate()["number"], 2)
+
+    def test_submit_actions_batches_current_message_and_auto_begins(self):
+        self.restart_multiplayer()
+        first = self.store.submit_actions(
+            [{"character": "林雁", "action": "观察海芋"}]
+        )
+        self.assertEqual(first["status"], "collecting")
+        self.assertEqual(first["missing_players"], ["阿瑟"])
+        self.assertEqual(first["next_step"], "STOP_AND_ASK_MISSING_PLAYERS")
+
+        second = self.store.submit_actions(
+            [{"character": "阿瑟", "action": "检查抽屉"}]
+        )
+        self.assertEqual(second["status"], "resolving")
+        self.assertTrue(second["began_resolution"])
+        self.assertEqual(second["missing_players"], [])
+        self.assertEqual(
+            set(second["by_scene"]["01-旧场景.md"]["actions"]),
+            {"林雁", "阿瑟"},
+        )
+        self.assertNotIn("known_clues", second)
+
+    def test_resolve_cycle_fast_path_splits_party_in_one_atomic_call(self):
+        self.restart_multiplayer()
+        messages = [
+            {
+                "role": "user",
+                "content": "【林雁】去新场景；【阿瑟】留在旧场景继续调查",
+            }
+        ]
+        result = json.loads(
+            self.engine.handle_tool_call(
+                "coc_context_resolve_cycle",
+                {
+                    "actions": [
+                        {"character": "林雁", "action": "前往新场景"},
+                        {"character": "阿瑟", "action": "留守调查"},
+                    ],
+                    "movements": [
+                        {
+                            "players": ["林雁"],
+                            "next_scene": "新场景",
+                            "expected_scene": "旧场景",
+                        }
+                    ],
+                    "route_updates": [
+                        {"scene": "新场景", "phase": "exploration"}
+                    ],
+                    "commit": {
+                        "known_clues_add": ["林雁已抵达新场景"],
+                        "scene_summaries": {
+                            "旧场景": "阿瑟留在旧场景调查",
+                            "新场景": "林雁抵达新场景",
+                        },
+                    },
+                    "resolution_summary": (
+                        "林雁已抵达新场景并开始观察；"
+                        "阿瑟留在旧场景继续调查。"
+                    ),
+                },
+                messages=messages,
+            )
+        )
+        self.assertTrue(result["ok"])
+        compact = result["result"]
+        self.assertEqual(compact["status"], "resolving")
+        self.assertTrue(compact["completion_pending"])
+        self.assertEqual(compact["player_locations"]["林雁"], "02-新场景.md")
+        self.assertEqual(compact["player_locations"]["阿瑟"], "01-旧场景.md")
+        self.assertEqual(
+            compact["next_step"],
+            "STOP_TOOLS_AND_OUTPUT_REQUIRED_DELIVERY_VERBATIM",
+        )
+        self.assertNotIn("known_clues", compact)
+        state = self.store.load()
+        self.assertIn("林雁已抵达新场景", state.known_clues)
+        self.assertEqual(state.action_gate()["number"], 1)
+
+        self.engine.on_turn_complete(
+            messages
+            + [
+                {
+                    "role": "assistant",
+                    "content": compact["required_delivery"],
+                }
+            ],
+            failed=False,
+            interrupted=False,
+        )
+        self.assertEqual(self.store.load().action_gate()["number"], 2)
+
+    def test_resolve_cycle_rolls_back_everything_when_validation_fails(self):
+        self.restart_multiplayer()
+        before = self.store.load().to_dict()
+        with self.assertRaises(FileNotFoundError):
+            self.store.resolve_action_cycle(
+                actions=[
+                    {"character": "林雁", "action": "前往新场景"},
+                    {"character": "阿瑟", "action": "留守调查"},
+                ],
+                movements=[
+                    {"players": ["林雁"], "next_scene": "新场景"}
+                ],
+                commit={"scene_summaries": {"不存在": "不能写入"}},
+                resolution_summary="林雁前往新场景；阿瑟留守调查。",
+            )
+        after = self.store.load().to_dict()
+        self.assertEqual(after, before)
+
+    def test_action_cycle_requires_a_commit_after_resolution_begins(self):
+        self.restart_multiplayer()
+        self.store.commit(last_committed_turn=1)
+        self.store.update_action_cycle("declare", character="林雁", action="调查")
+        self.store.update_action_cycle("declare", character="阿瑟", action="警戒")
+        self.store.update_action_cycle("begin_resolution")
+        with self.assertRaises(ValueError) as stale_commit:
+            self.store.update_action_cycle(
+                "complete", resolution_summary="林雁完成调查；阿瑟保持警戒。"
+            )
+        self.assertIn("begin_resolution 后", str(stale_commit.exception))
+
+    def test_next_context_reconciles_a_missed_turn_complete_hook(self):
+        self.restart_multiplayer()
+        self.store.update_action_cycle("declare", character="林雁", action="调查")
+        self.store.update_action_cycle("declare", character="阿瑟", action="警戒")
+        self.store.update_action_cycle("begin_resolution")
+        messages = [{"role": "user", "content": "【阿瑟】警戒"}]
+        self.engine.handle_tool_call("coc_context_commit", {}, messages=messages)
+        self.engine.handle_tool_call(
+            "coc_context_action_cycle",
+            {
+                "operation": "complete",
+                "resolution_summary": "林雁完成调查；阿瑟保持警戒。",
+            },
+            messages=messages,
+        )
+
+        conversation = messages + [
+            {"role": "assistant", "content": "林雁完成调查；阿瑟保持警戒。"}
+        ]
+        selected = self.select("进入下一轮", conversation=conversation)
+        self.assertEqual(self.store.load().action_gate()["number"], 2)
+        self.assertIn('"number": 2', selected[-1]["content"])
+
+    def test_tool_loop_prose_cannot_confirm_delivery_early(self):
+        self.restart_multiplayer()
+        self.store.update_action_cycle("declare", character="林雁", action="调查")
+        self.store.update_action_cycle("declare", character="阿瑟", action="警戒")
+        self.store.update_action_cycle("begin_resolution")
+        current_user = {"role": "user", "content": "【阿瑟】警戒"}
+        self.engine.handle_tool_call(
+            "coc_context_commit", {}, messages=[current_user]
+        )
+        summary = "林雁完成调查；阿瑟保持警戒。"
+        self.engine.handle_tool_call(
+            "coc_context_action_cycle",
+            {"operation": "complete", "resolution_summary": summary},
+            messages=[current_user],
+        )
+        conversation = [
+            current_user,
+            {
+                "role": "assistant",
+                "content": summary,
+                "tool_calls": [
+                    {
+                        "id": "complete-1",
+                        "type": "function",
+                        "function": {
+                            "name": "coc_context_action_cycle",
+                            "arguments": "{}",
+                        },
+                    }
+                ],
+            },
+            {
+                "role": "tool",
+                "name": "coc_context_action_cycle",
+                "tool_call_id": "complete-1",
+                "content": '{"ok": true}',
+            },
+        ]
+        self.engine.select_context(
+            [self.system, *conversation],
+            conversation_messages=conversation,
+            incoming_message=current_user,
+            budget_tokens=100_000,
+        )
+        gate = self.store.load().action_gate()
+        self.assertEqual(gate["number"], 1)
+        self.assertTrue(gate["completion_pending"])
+
+    def test_action_cycle_does_not_advance_without_visible_resolution(self):
+        self.restart_multiplayer()
+        self.store.update_action_cycle("declare", character="林雁", action="观察海芋")
+        self.store.update_action_cycle("declare", character="阿瑟", action="检查抽屉")
+        self.store.update_action_cycle("begin_resolution")
+        messages = [{"role": "user", "content": "【阿瑟】检查抽屉"}]
+        self.engine.handle_tool_call("coc_context_commit", {}, messages=messages)
+        staged = json.loads(
+            self.engine.handle_tool_call(
+                "coc_context_action_cycle",
+                {
+                    "operation": "complete",
+                    "resolution_summary": (
+                        "林雁检查海芋，没有发现额外线索；"
+                        "阿瑟从抽屉里找到了沾蓝蜡的铜钥匙。"
+                    ),
+                },
+                messages=messages,
+            )
+        )
+        self.assertTrue(staged["ok"])
+        self.engine.on_turn_complete(
+            messages
+            + [
+                {
+                    "role": "assistant",
+                    "content": "阿瑟的动作已登记。林雁这轮还没声明。",
+                }
+            ],
+            failed=False,
+            interrupted=False,
+        )
+        gate = self.store.load().action_gate()
+        self.assertEqual(gate["number"], 1)
+        self.assertEqual(gate["status"], "resolving")
+        self.assertTrue(gate["completion_pending"])
+        self.assertEqual(gate["missing_players"], [])
+
+        with self.assertRaises(ValueError):
+            self.store.update_action_cycle(
+                "declare", character="阿瑟", action="重复登记到下一轮"
+            )
+        selected = self.select("刚才林雁不是已经登记动作了吗")
+        self.assertIn(
+            "林雁检查海芋，没有发现额外线索",
+            selected[-1]["content"],
+        )
+
+    def test_split_locations_and_action_gate_survive_save_resume(self):
+        self.restart_multiplayer()
+        self.store.update_action_cycle("declare", character="林雁", action="下楼")
+        self.store.update_action_cycle("declare", character="阿瑟", action="留守")
+        self.store.update_action_cycle("begin_resolution")
+        self.store.move_players(["林雁"], "02-新场景.md")
+        self.store.commit(
+            scene_summaries={
+                "01-旧场景.md": "阿瑟留守旧场景",
+                "02-新场景.md": "林雁进入新场景",
+            }
+        )
+        self.store.update_action_cycle(
+            "complete", resolution_summary="林雁进入新场景；阿瑟继续留守旧场景。"
+        )
+        self.store.finalize_action_cycle_delivery(
+            "林雁进入新场景；阿瑟继续留守旧场景。"
+        )
+        saved = self.store.save_session(label="分头存档", close=True)
+        restored = self.store.resume_session(saved["id"])
+        self.assertEqual(restored.play_mode, "multiplayer")
+        self.assertEqual(restored.player_locations["林雁"], "02-新场景.md")
+        self.assertEqual(restored.player_locations["阿瑟"], "01-旧场景.md")
+        self.assertEqual(restored.action_gate()["number"], 2)
+        self.assertEqual(
+            restored.action_gate()["missing_players"], ["林雁", "阿瑟"]
+        )
 
     def test_scene_transition_physically_removes_old_scene(self):
         before = self.select("我继续调查")
@@ -354,7 +830,11 @@ class ContextFrameTests(ContextFrameFixture):
         result = json.loads(
             self.engine.handle_tool_call(
                 "coc_context_start_session",
-                {"module": "测试模组", "active_players": ["林雁"]},
+                {
+                    "play_mode": "solo",
+                    "module": "测试模组",
+                    "active_players": ["林雁"],
+                },
                 messages=bootstrap_messages,
             )
         )
@@ -367,7 +847,8 @@ class ContextFrameTests(ContextFrameFixture):
 
         second = json.loads(
             self.engine.handle_tool_call(
-                "coc_context_start_session", {"module": "测试模组"}
+                "coc_context_start_session",
+                {"play_mode": "solo", "module": "测试模组"},
             )
         )
         self.assertFalse(second["ok"])
@@ -379,7 +860,11 @@ class ContextFrameTests(ContextFrameFixture):
         result = json.loads(
             self.engine.handle_tool_call(
                 "coc_context_start_session",
-                {"module": "测试模组", "active_players": []},
+                {
+                    "play_mode": "solo",
+                    "module": "测试模组",
+                    "active_players": [],
+                },
             )
         )
         self.assertFalse(result["ok"])
@@ -421,6 +906,10 @@ class ContextFrameTests(ContextFrameFixture):
             "coc_context_prepare_session",
             "coc_context_begin_session",
             "coc_context_start_session",
+            "coc_context_action_cycle",
+            "coc_context_submit_actions",
+            "coc_context_resolve_cycle",
+            "coc_context_move_players",
             "coc_context_save_session",
             "coc_context_resume_session",
             "coc_context_close_session",
@@ -467,7 +956,7 @@ class ContextFrameTests(ContextFrameFixture):
         )
         self.assertTrue(result["ok"])
         self.assertEqual(result["result"]["status"], "preparing")
-        self.assertEqual(result["result"]["missing"], ["characters"])
+        self.assertEqual(result["result"]["missing"], ["play_mode", "characters"])
 
         selected = self.select("我先选择角色")
         joined = "\n".join(str(message.get("content", "")) for message in selected)
@@ -508,11 +997,15 @@ class ContextFrameTests(ContextFrameFixture):
                 messages=[{"role": "user", "content": "使用林雁"}],
             )
         )
-        self.assertEqual(first["result"]["missing"], ["module"])
+        self.assertEqual(first["result"]["missing"], ["play_mode", "module"])
         second = json.loads(
             self.engine.handle_tool_call(
                 "coc_context_prepare_session",
-                {"module": "测试模组", "character_creation": False},
+                {
+                    "play_mode": "solo",
+                    "module": "测试模组",
+                    "character_creation": False,
+                },
                 messages=[
                     {"role": "user", "content": "使用林雁"},
                     {"role": "assistant", "content": "已选择"},

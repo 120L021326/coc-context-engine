@@ -104,15 +104,18 @@ python coc/scripts/extract_docx_pkg.py --input "某个目录或文件.docx" --ou
 
 ## 开始和保存游戏
 
-启用 `coc_frame` 后，Agent 可分别列出模组、永久角色和存档；模组与角色按任意顺序写入准备大厅，玩家明确开始后才根据 manifest 入口加载剧情。暂停时先提交事实，再创建命名存档并关闭活动局；新对话按存档 ID 原子恢复。`coc_context_start_session` 保留为模组、角色和开始意图均已明确时的一步式兼容入口。
+启用 `coc_frame` 后，Agent 会先主动询问并记录单人/多人模式，再分别列出模组、永久角色和存档；模式、模组与角色按任意顺序写入准备大厅，玩家明确开始后才根据 manifest 入口加载剧情。暂停时先提交事实，再创建命名存档并关闭活动局；新对话按存档 ID 原子恢复。`coc_context_start_session` 保留为模式、模组、角色和开始意图均已明确时的一步式兼容入口。
 
 主要生命周期工具：
 
 ```text
 coc_context_list_modules / list_characters / list_saves
 coc_context_prepare_session → coc_context_begin_session
+coc_context_submit_actions → coc_context_resolve_cycle  # 多人批量登记与原子结算
 coc_context_save_session(close=true) → coc_context_resume_session
 ```
+
+多人正常回合不再逐角色串联 `action_cycle → status → move → route → commit → complete`。一条已经包含全员确定性动作的消息（包括分头行动）可由 `coc_context_resolve_cycle` 一次提交；需要骰点时固定为 `submit_actions → dice.py → resolve_cycle`。旧的 action/move/route/commit 工具继续保留给撤回、纠错和兼容恢复。
 
 以下命令只作为手工管理或未启用 Context Engine 时的兼容入口：
 
@@ -138,14 +141,16 @@ python coc/scripts/context_frame_preview.py --incoming "我检查房门" --summa
 | 顺序 | 帧 | 内容 | 何时变化 |
 |---|---|---|---|
 | 1 | canonical | Keeper 协议、核心检定、模组总览、角色/怪物附录、玩家固定设定 | 权威文件或出场玩家改变时 |
-| 2 | route | 当前场景、核对笔记、当前阶段完整规则、当前 NPC | 场景、阶段、规则包或出场 NPC 改变时 |
+| 2 | route | 所有当前场景、核对笔记、各场景阶段完整规则、当前 NPC | 场景分组、阶段、规则包或出场 NPC 改变时 |
 | 3 | volatile | `context_state.json`、`live.md`、角色数值、本轮工具结果、当前输入和对话窗口 | 几乎每轮 |
 
-这样 canonical 和 route 形成稳定前缀，频繁变化的内容固定放在末尾。战斗规则只按路由装入一次；退出战斗或切换场景后，旧规则/旧场景不会继续出现在下一轮请求中。
+这样 canonical 和 route 形成稳定前缀，频繁变化的内容固定放在末尾。战斗规则只按路由装入一次；多人模式规则会自动、持续装入。角色分头时 Route 同时保留所有仍有人停留的场景，无人场景才被卸载。
 
 只有已经通过 `coc_context_commit` 提交为持久状态的旧对话允许被摘录或移出请求。未提交对话放不进预算时会明确报错；规则、剧情总览、当前场景、角色设定和状态文件都不会被截断。场景切换由 `coc_context_transition_scene` 原子更新 JSON 与 `live.md`，把旧场景摘要保存到 `scene_history`，并用 `dialogue_floor_turn` 建立硬边界，使旧场景逐字对话也不再进入新场景请求。
 
 idle 时引擎封闭失败并保留玩家输入和本轮工具轨迹。准备大厅只装入 Keeper 协议、已选角色和必要建卡规则，绝不装入模组总览或场景。正式开局、恢复和场景切换均原子更新活动状态；跨 Hermes 新对话时只重置对话轮次游标，已提交的剧情事实保持不变。
+
+`play_mode=multiplayer` 时，探索、交谈、追逐和战斗都先收齐所有能行动角色的声明；收齐前工具层拒绝阶段推进、剧情事实提交和场景移动。统一结算可按 `scene_groups` 分别处理不同地点；结算后必须重新提交，并用覆盖所有角色的 `resolution_summary` 暂存完成请求。只有最终回复原样交付这份结果后才开启下一行动周期，因此不会在同一工具循环里清空旧动作、重复登记当前输入。QQ 群成员与角色的现实身份绑定暂不实现，玩家仍使用 `【角色名】` 署名。
 
 配置样例同时关闭 Hermes 的独立 gateway transcript hygiene；这不影响 `coc_frame` 每次请求执行，但可以避免另一个压缩器绕过本项目的提交边界改写累计对话。
 

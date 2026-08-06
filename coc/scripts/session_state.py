@@ -56,6 +56,13 @@ def context_state_path(root: Path) -> Path:
 def init_context_state(module: str, scene: str, root: Path) -> Path:
     path = context_state_path(root)
     state = {
+        "action_cycle": {
+            "declared_actions": {},
+            "last_resolved": {},
+            "number": 1,
+            "status": "collecting",
+            "unable_to_act": {},
+        },
         "active_npcs": [],
         "active_players": [],
         "character_states": {},
@@ -66,9 +73,18 @@ def init_context_state(module: str, scene: str, root: Path) -> Path:
         "module": module,
         "pending": [],
         "phase": "exploration",
+        "play_mode": "solo",
+        "player_locations": {},
         "rule_bundles": [],
         "scene": scene,
         "scene_history": {},
+        "scene_states": {
+            scene: {
+                "active_npcs": [],
+                "phase": "exploration",
+                "scene_summary": "",
+            }
+        },
         "scene_summary": "",
         "schema_version": 1,
         "unrevealed": [],

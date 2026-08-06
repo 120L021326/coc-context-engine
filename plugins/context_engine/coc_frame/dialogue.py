@@ -77,6 +77,17 @@ def dialogue_turn_count(
     return max((row[0] for row in rows), default=0)
 
 
+def latest_assistant_turn(
+    messages: list[dict[str, Any]] | None,
+) -> tuple[int, str]:
+    """Return the newest completed assistant turn from a durable transcript."""
+
+    for turn, label, text in reversed(_dialogue_rows(messages)):
+        if label == "守秘人" and text:
+            return turn, text
+    return 0, ""
+
+
 def build_dialogue_window(
     messages: list[dict[str, Any]] | None,
     *,

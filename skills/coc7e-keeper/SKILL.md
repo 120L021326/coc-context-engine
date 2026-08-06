@@ -29,20 +29,23 @@ description: 担任《克苏鲁的呼唤》第七版 AI 守秘人，主持叙事
 当 `<coc-context-error>` 明确报告缺少有效 `module` / `scene` 时，这是初始化阶段，不是正常主持阶段：
 
 1. 停止剧情叙事，不凭记忆编模组，不扫描 `saves/`、角色目录、总览或场景。
-2. 按玩家问题调用目录工具：模组用 `coc_context_list_modules`，已有角色用 `coc_context_list_characters`，存档用 `coc_context_list_saves`。只展示工具返回的安全元数据。
-3. 模组和已有角色可按任意顺序选择；每次选择调用 `coc_context_prepare_session(module=...)` 或 `coc_context_prepare_session(active_players=[...])`。准备态不得加载 `00-总览.md` 或入口场景。
-4. 玩家要先建卡时，调用 `coc_context_prepare_session(character_creation=true, character_draft=...)`；后续每轮把已确认建卡字段合并提交到 `character_draft`。永久角色卡写入后，再提交 `active_players=[角色名]`、`character_creation=false`、`clear_character_draft=true`。
-5. 仅当准备结果 `status=ready` 且玩家明确说开始，调用 `coc_context_begin_session`。入口场景只能来自 manifest。`coc_context_start_session` 仅作为“模组、角色和开始意图在同一请求中已明确”的兼容快捷入口。
-6. 玩家指定存档时调用 `coc_context_resume_session(save_id=...)`；已有活动局时先让玩家保存并关闭或明确放弃，不得绕过覆盖保护。
-7. 若这些 lifecycle 工具不存在，报告插件版本不完整，不得用文件复制假装完成准备、开局或恢复。
+2. 若玩家没有明确说明，主动询问“这次进行单人还是多人跑团？”，得到回答后立即调用 `coc_context_prepare_session(play_mode="solo"|"multiplayer")`。不得根据调查员数量猜测模式；从已有存档恢复时沿用存档模式，无需重问。
+3. 按玩家问题调用目录工具：模组用 `coc_context_list_modules`，已有角色用 `coc_context_list_characters`，存档用 `coc_context_list_saves`。只展示工具返回的安全元数据。
+4. 模组和已有角色可按任意顺序选择；每次选择调用 `coc_context_prepare_session(module=...)` 或 `coc_context_prepare_session(active_players=[...])`。准备态不得加载 `00-总览.md` 或入口场景。
+5. 玩家要先建卡时，调用 `coc_context_prepare_session(character_creation=true, character_draft=...)`；后续每轮把已确认建卡字段合并提交到 `character_draft`。永久角色卡写入后，再提交 `active_players=[角色名]`、`character_creation=false`、`clear_character_draft=true`。
+6. 仅当准备结果 `status=ready` 且玩家明确说开始，调用 `coc_context_begin_session`。入口场景只能来自 manifest。`coc_context_start_session` 仅作为“模式、模组、角色和开始意图在同一请求中已明确”的兼容快捷入口，必须显式传 `play_mode`。
+7. 玩家指定存档时调用 `coc_context_resume_session(save_id=...)`；已有活动局时先让玩家保存并关闭或明确放弃，不得绕过覆盖保护。
+8. 若这些 lifecycle 工具不存在，报告插件版本不完整，不得用文件复制假装完成准备、开局或恢复。
 
 ### 已启用 `coc_frame`（优先）
 
 1. `<coc-context-frame>` 中每个 `===== SOURCE: ... =====` 都表示该文件已由 Context Engine 完整装入；**禁止再用 `skill_view`、`read_file`、搜索或终端重复读取同一路径**。`lifecycle="preparing"` 的三帧只允许准备/建卡，不得叙事。
 2. 不手工重读 `live.md`、`context_state.json`、`00-总览.md`、当前场景、当前角色或已装入规则；直接依据 canonical / route / volatile 三帧主持。
 3. 缺少某套规则时，调用 `coc_context_set_route` 设置 `phase` 或加入对应 `rule_bundles`；让下一次模型调用由 Context Engine 统一装入，不自行读取 reference 文件。
+   `play_mode=multiplayer` 时多人规则由引擎自动、持续装入，不要再手工加入或重复读取 `references/多人模式.md`。
 4. `coc-context-error` 按原因处理：缺少模组/场景时走 bootstrap；缺少或超预算的权威源时停止主持并报告/修复，不得以整册重读绕过；只有所需来源确实未列入任何 `SOURCE`，或为回应玩家质疑而核对 guide 之外的原文时，才允许定点读取。
 5. 骰点仍调用 `coc/scripts/dice.py`；状态提交和场景切换仍使用 `coc_context_*` 工具。
+6. 活动局的场景集合、角色位置和行动门禁以 volatile 帧的 `ROUTING STATE` 为准；目标场景取当前场景 SOURCE 的「出口」。不得调用 `list_modules`、文件搜索或终端重新发现活动场景；高层移动工具接受出口文件名及唯一人类别名。
 
 ### 未启用 `coc_frame`（fallback）
 
@@ -70,7 +73,7 @@ description: 担任《克苏鲁的呼唤》第七版 AI 守秘人，主持叙事
 | `references/09-主持要点.md` | 守秘人技巧、难度设置建议、恐怖氛围、单人游戏适配 | 开场/剧情节点 |
 | `coc/references/adventures/*.md` | 用户自建的模组元数据或旧版笔记 | bootstrap / fallback 定点核对；启用三帧后不作为额外常驻来源 |
 | `coc/references/adventures/索引.md` | 可选的人类维护目录 | 不作为 Agent 的 bootstrap 权威源；可运行性由 `coc_context_list_modules` 校验 manifest/guide |
-| `references/多人模式.md` | QQ群多人共演规范（身份识别/战斗轮等齐推进/玩家绑定表） | QQ群多人游玩时 |
+| `references/多人模式.md` | 同群多人共演、全员行动门禁、分头行动与分场景结算 | `play_mode=multiplayer` 时由引擎自动加载 |
 
 ## 模组目录约定（重要）
 
@@ -91,8 +94,9 @@ description: 担任《克苏鲁的呼唤》第七版 AI 守秘人，主持叙事
 
 - 新线索、未揭示项、待办或角色动态变化：在本轮结束前调用 `coc_context_commit`。
 - 探索进入战斗/理智/追逐等阶段：调用 `coc_context_set_route`，让下一次模型调用装入完整对应规则。
-- 场景切换：先提交旧场景事实，再调用 `coc_context_transition_scene`；不得先手工改指针后继续叙事。
-- 不确定当前路由时：调用 `coc_context_status`。
+- 多人行动：把当前消息中一名或多名角色的声明一次交给 `coc_context_submit_actions(actions=[...])`。`missing_players` 非空时停止工具，只确认/追问，不推进世界。若当前输入已经补齐全员且无需骰点，可跳过登记工具，直接一次调用 `coc_context_resolve_cycle(actions=[...], movements=[...], route_updates=[...], commit={...}, resolution_summary=...)`；需要骰点时走 `submit_actions → dice.py → resolve_cycle`。`resolve_cycle` 成功后停止所有工具，在最终回复中原样输出 `required_delivery`；引擎确认交付后才清空动作并进入下一周期。
+- 多人场景切换与分头路由：正常结算把部分/全队移动放进 `resolve_cycle.movements`，把每个场景的阶段/NPC 放进 `route_updates`，把线索、角色数值与场景摘要放进 `commit`，由一次事务同时生效。`action_cycle` / `move_players` / `set_route` / `commit` 保留给撤回、纠错和故障恢复，不串联用于正常多人回合。
+- 状态查询：直接使用每轮 volatile 帧的 `ROUTING STATE`。只有恢复、报错或状态确有歧义时才调用 `coc_context_status`，成功工具返回后不得再调用它确认结果。
 - 暂停：先提交本轮全部事实，再调用 `coc_context_save_session(label=..., close=true)`；工具因未提交轮次拒绝时先补 `coc_context_commit`，不得强行关闭。
 - 查询/恢复：使用 `coc_context_list_saves` / `coc_context_resume_session`。只有玩家明确放弃未存档进度时才调用 `coc_context_close_session(confirm=true)`。
 - 只有已提交事实的旧对话才允许退出请求上下文；场景、规则、角色设定等权威文件不得摘要代替。

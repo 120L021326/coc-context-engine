@@ -16,7 +16,9 @@ An idle runtime fails closed and keeps the current player input/current tool tra
 2. `coc_context_list_characters` for character identifiers only;
 3. `coc_context_list_saves` for safe save metadata.
 
-`coc_context_prepare_session` records module/character selections in either order. Character creation sets `character_creation=true` and incrementally commits confirmed fields to `character_draft`. Preparation frames can load character-creation rules and selected character files, but never module overviews, entry scenes, or scenario secrets. `coc_context_begin_session` promotes a complete lobby only after the player explicitly starts.
+`coc_context_prepare_session` records `play_mode`, module, and character selections in any order. A new lobby remains incomplete until the agent explicitly asks for and stores `play_mode=solo|multiplayer`; character count never infers the mode. Character creation sets `character_creation=true` and incrementally commits confirmed fields to `character_draft`. Preparation frames can load character-creation rules and selected character files, but never module overviews, entry scenes, or scenario secrets. `coc_context_begin_session` promotes a complete lobby only after the player explicitly starts.
+
+When `play_mode=multiplayer`, the multiplayer rule bundle is selected automatically on every request. It is not necessary to add `multiplayer` to `rule_bundles`, and the agent must not re-read the reference file.
 
 Every runnable guide requires:
 
@@ -60,6 +62,15 @@ $env:COC_ROOT = 'E:\path\to\coc-trpg-hermes-skill\coc'
 Select the engine in the active Hermes profile's `config.yaml`:
 
 ```yaml
+group_sessions_per_user: false  # one group = one shared real-player session
+
+agent:
+  max_turns: 16
+  reasoning_effort: low
+
+streaming:
+  enabled: true
+
 context:
   engine: coc_frame
 
@@ -67,7 +78,7 @@ compression:
   enabled: false
 ```
 
-`compression.enabled: false` disables Hermes' separate gateway transcript hygiene. `coc_frame` still runs `select_context()` on every provider request and performs its own dialogue-only request compaction; the persisted transcript remains an audit log and cannot be rewritten behind `last_committed_turn`.
+`compression.enabled: false` disables Hermes' separate gateway transcript hygiene. `coc_frame` still runs `select_context()` on every provider request and performs its own dialogue-only request compaction; the persisted transcript remains an audit log and cannot be rewritten behind `last_committed_turn`. `max_turns` is only a safety ceiling: the normal multiplayer path below usually needs one context tool for a deterministic group command, or `submit → dice → resolve` when a roll is required. `reasoning_effort: low` prevents a reasoning-capable provider from spending thousands of hidden tokens deciding which deterministic state tool to call. Streaming makes any remaining provider delay visible.
 
 Restart Hermes and verify the selected Context Engine in `hermes plugins`.
 
@@ -98,29 +109,53 @@ Important boundaries in the JSON state:
 - `scene_summary`: evolving summary of the current scene.
 - `scene_history`: completed-scene summaries retained after their full scene files and verbatim dialogue are unloaded.
 - `phase`, `rule_bundles`, `active_players`, `active_npcs`: deterministic route inputs for the next request.
+- `play_mode`: explicit `solo` or `multiplayer` choice. Old states without this field migrate to `solo`.
+- `player_locations`: authoritative character-to-guide-scene mapping.
+- `scene_states`: per-live-scene phase, active NPCs, and volatile summary.
+- `action_cycle`: multiplayer collecting/resolving state, declarations, rule-based inability to act, post-`begin_resolution` commit checkpoint, staged player-visible delivery, and the last grouped resolution batch.
+
+The volatile frame adds computed `scene_groups` and `action_gate` views. In a split party, the route frame loads every guide scene that still has an active investigator, in deterministic scene order. A scene is unloaded only after its last investigator leaves. Scene summaries remain volatile and therefore do not invalidate the route prefix.
 
 ## Engine tools
 
-- `coc_context_list_modules`: return ready, needs-import, and invalid module entries without exposing overview secrets or entry scenes.
+- `coc_context_list_modules`: bootstrap-only module catalog; never use it to discover scenes in an active run.
 - `coc_context_list_characters`: return character identifiers and storage formats without returning full sheets.
 - `coc_context_list_saves`: return structured/legacy save metadata without story state.
-- `coc_context_prepare_session`: incrementally store module, party, and character draft state without loading story.
+- `coc_context_prepare_session`: incrementally store explicit play mode, module, party, and character draft state without loading story.
 - `coc_context_begin_session`: promote a ready lobby to the manifest entry scene.
 - `coc_context_start_session`: compatibility one-step start when module, characters, and start intent are already explicit.
-- `coc_context_status`: inspect idle/preparing/active lifecycle state.
+- `coc_context_status`: inspect lifecycle state for recovery or genuine ambiguity; do not call it routinely after a successful tool result.
 - `coc_context_save_session`: create an immutable snapshot, optionally close the active run.
 - `coc_context_resume_session`: atomically restore a validated snapshot; refuse active overwrite.
 - `coc_context_close_session`: explicitly discard active/preparation state only with `confirm=true`.
 - `coc_context_set_route`: switch exploration/combat/sanity/chase/healing/etc.
-- `coc_context_commit`: persist clues, hidden terms, pending items, summaries, and character state before dialogue can be compacted.
-- `coc_context_transition_scene`: atomically move to a validated scene file, save the completed scene summary in `scene_history`, advance `dialogue_floor_turn`, and remove both the old scene source and its verbatim dialogue from the next request.
+- `coc_context_submit_actions`: atomically register every PC action present in the current message; automatically enter resolution when no PC is missing.
+- `coc_context_resolve_cycle`: preferred atomic multiplayer transaction. It can finish collecting a complete action batch, split/move PCs, update per-scene routes, commit facts, and stage the visible resolution in one call. Scene destinations accept exact guide filenames or unambiguous aliases.
+- `coc_context_action_cycle`: low-level compatibility/recovery operations such as withdraw; normal turns use the two high-level tools above.
+- `coc_context_move_players`: low-level recovery movement; normal multiplayer movement belongs in `resolve_cycle.movements`.
+- `coc_context_commit`: persist facts directly in solo mode or recovery flows; normal multiplayer resolution places them in `resolve_cycle.commit`.
+- `coc_context_transition_scene`: atomically move a co-located whole party to a validated scene file. A split party must use `coc_context_move_players` instead.
+
+## Multiplayer advance gate
+
+The multiplayer gate applies in exploration and social scenes as well as combat. The preferred flow is:
+
+1. Batch every action found in one message into one `coc_context_submit_actions` call. Wait/pass/defend is still explicit; only a rules-based incapacity uses `unable_reason`.
+2. If `missing_players` is non-empty, stop tools and ask only those PCs. Movement, NPC/world progress, and fact changes remain blocked.
+3. When a complete input can be resolved without dice, call `coc_context_resolve_cycle` directly with `actions`, optional `movements` / `route_updates`, `commit`, and the complete `resolution_summary`. This is one transaction and one tool result.
+4. If dice are required, use `submit_actions`, run only the required dice, then call `resolve_cycle` once without repeating `actions`.
+5. After `resolve_cycle` succeeds, stop all tools and include `required_delivery` verbatim. `on_turn_complete()` advances the cycle only after the finalized transcript contains it.
+
+The volatile `ROUTING STATE` and the already loaded scene `SOURCE` are authoritative. The agent must not call `status`, `list_modules`, file search, or a terminal merely to rediscover the current scene or a guide exit. Low-level action/move/route/commit tools remain available for explicit correction and recovery, preserving backward compatibility.
+
+QQ sender-to-character authorization is deliberately out of scope for this version. Players continue to prefix actions with `【角色名】`; the engine validates that the named character is active but does not prove which real group member sent it.
 
 ## Cache invariants
 
 - Files are normalized to LF and rendered in deterministic source order.
 - No timestamp or machine-specific absolute path enters canonical or route frames.
 - Canonical frame changes only with module/character canonical data.
-- Route frame changes only with scene, phase, active rule bundle, or active cast.
+- Route frame changes only with live scene set, per-scene phase/cast, active rule bundle, or active character assignment. Per-scene summaries and action declarations stay volatile.
 - Volatile state and dialogue are always last.
 - Missing or oversized canonical context fails closed; it is never summarized or replaced with raw historical context.
 - Only dialogue at or before `last_committed_turn` can be compacted. Uncommitted dialogue overflow is an explicit error.
