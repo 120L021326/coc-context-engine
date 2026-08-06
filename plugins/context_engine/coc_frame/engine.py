@@ -1,0 +1,311 @@
+"""Hermes ContextEngine adapter for deterministic CoC context frames."""
+
+from __future__ import annotations
+
+import json
+import threading
+from pathlib import Path
+from typing import Any
+
+from .assembler import FrameAssembler, resolve_coc_root
+from .dialogue import dialogue_turn_count
+from .model import PHASES
+from .routing import RULE_FILES
+
+try:  # Hermes is not a dependency of the standalone repository test suite.
+    from agent.context_engine import ContextEngine
+except ImportError:  # pragma: no cover - exercised indirectly outside Hermes.
+    class ContextEngine:  # type: ignore[no-redef]
+        last_prompt_tokens = 0
+        last_completion_tokens = 0
+        last_total_tokens = 0
+        threshold_tokens = 0
+        context_length = 0
+        compression_count = 0
+
+        def get_status(self) -> dict[str, Any]:
+            return {
+                "last_prompt_tokens": self.last_prompt_tokens,
+                "threshold_tokens": self.threshold_tokens,
+                "context_length": self.context_length,
+                "compression_count": self.compression_count,
+            }
+
+        def on_session_reset(self) -> None:
+            self.last_prompt_tokens = 0
+            self.last_completion_tokens = 0
+            self.last_total_tokens = 0
+            self.compression_count = 0
+
+
+class CocFrameEngine(ContextEngine):
+    """Replace append-only history with three cache-stable CoC frames."""
+
+    threshold_percent = 0.95
+    protect_first_n = 0
+    protect_last_n = 0
+    emit_automatic_compaction_status = False
+
+    def __init__(self, coc_root: str | Path | None = None):
+        self._explicit_root = Path(coc_root).resolve() if coc_root else None
+        self._assemblers: dict[Path, FrameAssembler] = {}
+        self._lock = threading.RLock()
+        self._session_id = ""
+        self._last_canonical_signature = ""
+        self._last_route_signature = ""
+        self._last_sources: tuple[str, ...] = ()
+        self._last_observed_turn = 0
+        self.last_prompt_tokens = 0
+        self.last_completion_tokens = 0
+        self.last_total_tokens = 0
+        self.threshold_tokens = 0
+        self.context_length = 0
+        self.compression_count = 0
+
+    @property
+    def name(self) -> str:
+        return "coc_frame"
+
+    def is_available(self) -> bool:
+        # Root resolution is intentionally lazy: Hermes may discover plugins
+        # before it has switched to the session workspace.
+        return True
+
+    def _root(self) -> Path:
+        return resolve_coc_root(self._explicit_root)
+
+    def _assembler(self) -> FrameAssembler:
+        root = self._root()
+        with self._lock:
+            if root not in self._assemblers:
+                self._assemblers[root] = FrameAssembler(root)
+            return self._assemblers[root]
+
+    @staticmethod
+    def _safe_error_context(
+        request_messages: list[dict[str, Any]], message: str
+    ) -> list[dict[str, Any]]:
+        controls = [
+            item
+            for item in request_messages
+            if item.get("role") in {"system", "developer"}
+        ]
+        return controls + [
+            {
+                "role": "user",
+                "content": (
+                    "<coc-context-error>\n"
+                    "CoC 权威上下文组装失败。停止主持，不得凭记忆补写剧情或规则；"
+                    "请向用户报告以下错误：\n"
+                    f"{message}\n"
+                    "</coc-context-error>"
+                ),
+            }
+        ]
+
+    def select_context(
+        self,
+        request_messages: list[dict[str, Any]],
+        *,
+        conversation_messages: list[dict[str, Any]] | None = None,
+        incoming_message: dict[str, Any] | None = None,
+        budget_tokens: int = 0,
+    ) -> list[dict[str, Any]]:
+        try:
+            assembled = self._assembler().assemble(
+                request_messages,
+                conversation_messages=conversation_messages,
+                incoming_message=incoming_message,
+                budget_tokens=budget_tokens or self.context_length,
+            )
+        # Hermes treats an uncaught plugin exception as a reason to keep the
+        # original request. That would leak the append-only transcript back
+        # into the provider call, so this engine deliberately fails closed.
+        except Exception as exc:
+            return self._safe_error_context(request_messages, str(exc))
+        with self._lock:
+            self._last_canonical_signature = assembled.canonical_signature
+            self._last_route_signature = assembled.route_signature
+            self._last_sources = assembled.sources
+            self._last_observed_turn = assembled.observed_turn
+        return assembled.messages
+
+    def update_from_response(self, usage: dict[str, Any]) -> None:
+        self.last_prompt_tokens = int(
+            usage.get("input_tokens", usage.get("prompt_tokens", 0)) or 0
+        )
+        self.last_completion_tokens = int(
+            usage.get("output_tokens", usage.get("completion_tokens", 0)) or 0
+        )
+        self.last_total_tokens = int(
+            usage.get(
+                "total_tokens", self.last_prompt_tokens + self.last_completion_tokens
+            )
+            or 0
+        )
+
+    def should_compress(self, prompt_tokens: int = None) -> bool:
+        # select_context() already builds a bounded request on every provider call.
+        return False
+
+    def should_compress_preflight(self, messages: list[dict[str, Any]]) -> bool:
+        return False
+
+    def should_compress_info(self, prompt_tokens: int = None) -> tuple[bool, str | None]:
+        return False, "coc_frame 每轮重建请求上下文，不压缩权威资料"
+
+    def compress(
+        self,
+        messages: list[dict[str, Any]],
+        current_tokens: int | None = None,
+        focus_topic: str | None = None,
+        force: bool = False,
+        memory_context: str = "",
+    ) -> list[dict[str, Any]]:
+        # Persisted transcript is an audit log. Request-local dialogue compaction
+        # happens in FrameAssembler; never rewrite the canonical session history.
+        return messages
+
+    def has_content_to_compress(self, messages: list[dict[str, Any]]) -> bool:
+        return False
+
+    def prune_tool_results_only(
+        self,
+        messages: list[dict[str, Any]],
+        current_tokens: int | None = None,
+    ) -> tuple[list[dict[str, Any]], int]:
+        return messages, 0
+
+    def on_session_start(self, session_id: str, **kwargs: Any) -> None:
+        self._session_id = session_id
+
+    def on_session_reset(self) -> None:
+        try:
+            super().on_session_reset()
+        except AttributeError:  # fallback test shim
+            pass
+        with self._lock:
+            self._session_id = ""
+            self._last_canonical_signature = ""
+            self._last_route_signature = ""
+            self._last_sources = ()
+            self._last_observed_turn = 0
+
+    def get_status(self) -> dict[str, Any]:
+        try:
+            status = dict(super().get_status())
+        except AttributeError:
+            status = {}
+        status.update(
+            {
+                "engine": self.name,
+                "session_id": self._session_id,
+                "canonical_signature": self._last_canonical_signature,
+                "route_signature": self._last_route_signature,
+                "observed_turn": self._last_observed_turn,
+                "sources": list(self._last_sources),
+            }
+        )
+        return status
+
+    def get_tool_schemas(self) -> list[dict[str, Any]]:
+        return [
+            {
+                "name": "coc_context_status",
+                "description": "查看 CoC 当前模组、场景、阶段、规则包和已提交状态。",
+                "parameters": {"type": "object", "properties": {}},
+            },
+            {
+                "name": "coc_context_set_route",
+                "description": "在探索/战斗/理智/追逐等阶段变化时更新下一次上下文路由。",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "phase": {"type": "string", "enum": sorted(PHASES)},
+                        "active_players": {"type": "array", "items": {"type": "string"}},
+                        "active_npcs": {"type": "array", "items": {"type": "string"}},
+                        "rule_bundles": {
+                            "type": "array",
+                            "items": {"type": "string", "enum": list(RULE_FILES)},
+                        },
+                    },
+                },
+            },
+            {
+                "name": "coc_context_commit",
+                "description": "在旧对话可被移出上下文前提交线索、未揭示项、待办和角色动态状态。",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "known_clues_add": {"type": "array", "items": {"type": "string"}},
+                        "known_clues_remove": {"type": "array", "items": {"type": "string"}},
+                        "unrevealed_add": {"type": "array", "items": {"type": "string"}},
+                        "unrevealed_remove": {"type": "array", "items": {"type": "string"}},
+                        "pending_add": {"type": "array", "items": {"type": "string"}},
+                        "pending_remove": {"type": "array", "items": {"type": "string"}},
+                        "scene_summary": {"type": "string"},
+                        "character_states": {"type": "object"},
+                        "last_committed_turn": {"type": "integer", "minimum": 0},
+                    },
+                },
+            },
+            {
+                "name": "coc_context_transition_scene",
+                "description": "完成旧场景提交后，原子切换 scene 指针并清理旧场景路由。",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "next_scene": {"type": "string"},
+                        "expected_scene": {"type": "string"},
+                        "scene_summary": {"type": "string"},
+                        "phase": {"type": "string", "enum": sorted(PHASES)},
+                    },
+                    "required": ["next_scene"],
+                },
+            },
+        ]
+
+    def handle_tool_call(self, name: str, args: dict[str, Any], **kwargs: Any) -> str:
+        try:
+            store = self._assembler().store
+            if name == "coc_context_status":
+                result: Any = store.load().to_dict()
+            elif name == "coc_context_set_route":
+                result = store.set_route(**args).to_dict()
+            elif name == "coc_context_commit":
+                commit_args = dict(args)
+                if "last_committed_turn" not in commit_args:
+                    tool_messages = kwargs.get("messages") or kwargs.get(
+                        "conversation_messages"
+                    )
+                    commit_args["last_committed_turn"] = (
+                        dialogue_turn_count(tool_messages)
+                        if tool_messages
+                        else self._last_observed_turn
+                    )
+                result = store.commit(**commit_args).to_dict()
+            elif name == "coc_context_transition_scene":
+                transition_args = dict(args)
+                if "dialogue_floor_turn" not in transition_args:
+                    tool_messages = kwargs.get("messages") or kwargs.get(
+                        "conversation_messages"
+                    )
+                    transition_args["dialogue_floor_turn"] = (
+                        dialogue_turn_count(tool_messages)
+                        if tool_messages
+                        else self._last_observed_turn
+                    )
+                result = store.transition_scene(**transition_args).to_dict()
+            else:
+                return json.dumps(
+                    {"ok": False, "error": f"未知 context engine tool: {name}"},
+                    ensure_ascii=False,
+                    sort_keys=True,
+                )
+            return json.dumps(
+                {"ok": True, "state": result}, ensure_ascii=False, sort_keys=True
+            )
+        except Exception as exc:
+            return json.dumps(
+                {"ok": False, "error": str(exc)}, ensure_ascii=False, sort_keys=True
+            )

@@ -1,0 +1,4 @@
+name: coc_frame
+version: "0.1.0"
+description: Deterministic per-turn context frames for CoC 7e sessions.
+

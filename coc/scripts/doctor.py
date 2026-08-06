@@ -43,6 +43,7 @@ def main() -> int:
         "extract_module.py",
         "extract_docx_pkg.py",
         "session_state.py",
+        "context_frame_preview.py",
         "runtime_paths.py",
     ):
         check((scripts / name).is_file(), f"scripts/{name}", f"缺少 scripts/{name}", errors)
@@ -51,6 +52,18 @@ def main() -> int:
     warn(importlib.util.find_spec("fitz") is not None, "PyMuPDF 已安装", "未安装 PyMuPDF；PDF 提取不可用")
     for directory in ("mod", "build", "saves"):
         warn((root / directory).is_dir(), f"coc/{directory}/ 已存在", f"coc/{directory}/ 尚未创建（首次使用时可创建）")
+
+    plugin = root.parent / "plugins" / "context_engine" / "coc_frame"
+    if plugin.is_dir():
+        for name in ("__init__.py", "engine.py", "assembler.py", "plugin.yaml"):
+            check(
+                (plugin / name).is_file(),
+                f"coc_frame/{name}",
+                f"coc_frame 插件缺少 {name}",
+                errors,
+            )
+    else:
+        warn(False, "", "仓库旁未发现 coc_frame 插件；不影响骰子和模组导入功能")
 
     dice_script = scripts / "dice.py"
     if dice_script.is_file():

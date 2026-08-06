@@ -1,0 +1,40 @@
+{
+  "active_npcs": [],
+  "active_players": [
+    "林雁"
+  ],
+  "character_states": {
+    "林雁": {
+      "hp": "11/11",
+      "luck": "45",
+      "mp": "12",
+      "san": "58",
+      "status": "正常"
+    }
+  },
+  "commit_tracking_started": true,
+  "dialogue_floor_turn": 0,
+  "known_clues": [
+    "匿名来信",
+    "登记簿被人为撕页",
+    "铜钥匙属于旧灯塔",
+    "钥匙沾有蓝蜡"
+  ],
+  "last_committed_turn": 12,
+  "module": "雾港来信",
+  "pending": [
+    "进入灯塔并核对失修记录"
+  ],
+  "phase": "exploration",
+  "rule_bundles": [],
+  "scene": "02-旧灯塔.md",
+  "scene_history": {},
+  "scene_summary": "调查员已经从码头办公室取得灯塔钥匙，现位于旧灯塔门外。",
+  "schema_version": 1,
+  "unrevealed": [
+    "周启明",
+    "走私事故",
+    "雾笛回声",
+    "货箱 B-17"
+  ]
+}

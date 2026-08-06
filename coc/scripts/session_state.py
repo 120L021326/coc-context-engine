@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import sys
 from datetime import datetime
@@ -47,6 +48,37 @@ def state_paths(root: Path) -> tuple[Path, Path]:
     return saves_dir, saves_dir / "live.md"
 
 
+def context_state_path(root: Path) -> Path:
+    return root / "saves" / "context_state.json"
+
+
+def init_context_state(module: str, scene: str, root: Path) -> Path:
+    path = context_state_path(root)
+    state = {
+        "active_npcs": [],
+        "active_players": [],
+        "character_states": {},
+        "commit_tracking_started": False,
+        "dialogue_floor_turn": 0,
+        "known_clues": [],
+        "last_committed_turn": 0,
+        "module": module,
+        "pending": [],
+        "phase": "exploration",
+        "rule_bundles": [],
+        "scene": scene,
+        "scene_history": {},
+        "scene_summary": "",
+        "schema_version": 1,
+        "unrevealed": [],
+    }
+    path.write_text(
+        json.dumps(state, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+    return path
+
+
 def init_live(
     module: str,
     root: Path,
@@ -63,6 +95,7 @@ def init_live(
         scene=scene,
     )
     live_path.write_text(content, encoding="utf-8")
+    init_context_state(module, scene, root)
     if announce:
         print(f"[OK] 已初始化 {live_path}")
     return live_path
@@ -88,6 +121,8 @@ def archive(module: str, root: Path, at: datetime | None = None) -> Path:
 
     destination: Path | None = None
     for candidate in _archive_candidates(saves_dir, module, archive_time):
+        if candidate.with_suffix(".context.json").exists():
+            continue
         try:
             with candidate.open("x", encoding="utf-8") as stream:
                 stream.write(content)
@@ -96,6 +131,12 @@ def archive(module: str, root: Path, at: datetime | None = None) -> Path:
         except FileExistsError:
             continue
     assert destination is not None
+
+    context_path = context_state_path(root)
+    if context_path.exists():
+        context_destination = destination.with_suffix(".context.json")
+        with context_destination.open("x", encoding="utf-8") as stream:
+            stream.write(context_path.read_text(encoding="utf-8"))
 
     print(f"[OK] 已归档 -> {destination}")
     init_live(module, root, at=archive_time, announce=False)
@@ -110,6 +151,11 @@ def status(root: Path) -> str:
     modified = datetime.fromtimestamp(live_path.stat().st_mtime).strftime("%Y-%m-%d %H:%M")
     content = live_path.read_text(encoding="utf-8")
     output = f"=== live.md（文件修改时间 {modified}）===\n\n{content}"
+    context_path = context_state_path(root)
+    if context_path.exists():
+        context = json.loads(context_path.read_text(encoding="utf-8"))
+        output += "\n\n=== context_state.json ===\n\n"
+        output += json.dumps(context, ensure_ascii=False, indent=2, sort_keys=True)
     print(output)
     return output
 

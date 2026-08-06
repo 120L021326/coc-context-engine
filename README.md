@@ -11,6 +11,7 @@
 - `coc7e-endgame`：主线完成后的 Replay、后日谈与结算。
 - `coc-workspace-admin`：工作区定位、迁移、合并与自检。
 - `coc/scripts/`：骰子、PDF/DOCX 提取、会话状态和环境诊断工具。
+- `coc_frame`：Hermes Context Engine；每轮重组有边界、可缓存、只压缩对话的上下文包。
 
 ## 目录结构
 
@@ -23,7 +24,10 @@ coc-ai-keeper/
 │       ├── dice.py               # CoC 7e 骰子
 │       ├── extract_module.py     # PDF → 带页码标记文本
 │       ├── extract_docx_pkg.py   # DOCX/Word 包 → 文本
-│       └── session_state.py      # live.md 初始化、查看和归档
+│       ├── session_state.py      # live/context_state 初始化、查看和归档
+│       └── context_frame_preview.py # 离线预览实际上下文包
+├── plugins/context_engine/
+│   └── coc_frame/                # Hermes 上下文选择插件
 ├── skills/
 │   ├── coc7e-keeper/
 │   ├── coc-module-import/
@@ -69,6 +73,7 @@ coc/
 │   └── guides/<模组名>/                # 场景级 guide
 ├── saves/
 │   ├── live.md                         # 当前会话的精简状态
+│   ├── context_state.json               # 上下文路由与动态事实权威状态
 │   ├── characters/<角色名>.md          # 跨会话角色卡
 │   └── <模组名>-<日期>.md              # 场末归档
 └── references/adventures/索引.md       # 用户自己的模组索引
@@ -105,6 +110,28 @@ python coc/scripts/session_state.py archive "模组名"
 
 `archive` 使用独占创建，连续归档不会覆盖已有文件。
 
+## Hermes 上下文工程
+
+完整设计、每轮选择时序和跑团示例见 [`docs/上下文工程说明.md`](docs/上下文工程说明.md)；启用方法、配置样例和插件接口说明见 [`plugins/context_engine/coc_frame/README.md`](plugins/context_engine/coc_frame/README.md)。初始化一局游戏后，可以先离线查看实际将交给模型的消息：
+
+```bash
+python coc/scripts/context_frame_preview.py --incoming "我检查房门" --summary
+```
+
+插件不会把 Hermes 的累计对话原样发给模型，而是在**每次模型调用前**组装三帧：
+
+| 顺序 | 帧 | 内容 | 何时变化 |
+|---|---|---|---|
+| 1 | canonical | Keeper 协议、核心检定、模组总览、角色/怪物附录、玩家固定设定 | 权威文件或出场玩家改变时 |
+| 2 | route | 当前场景、核对笔记、当前阶段完整规则、当前 NPC | 场景、阶段、规则包或出场 NPC 改变时 |
+| 3 | volatile | `context_state.json`、`live.md`、角色数值、本轮工具结果、当前输入和对话窗口 | 几乎每轮 |
+
+这样 canonical 和 route 形成稳定前缀，频繁变化的内容固定放在末尾。战斗规则只按路由装入一次；退出战斗或切换场景后，旧规则/旧场景不会继续出现在下一轮请求中。
+
+只有已经通过 `coc_context_commit` 提交为持久状态的旧对话允许被摘录或移出请求。未提交对话放不进预算时会明确报错；规则、剧情总览、当前场景、角色设定和状态文件都不会被截断。场景切换由 `coc_context_transition_scene` 原子更新 JSON 与 `live.md`，把旧场景摘要保存到 `scene_history`，并用 `dialogue_floor_turn` 建立硬边界，使旧场景逐字对话也不再进入新场景请求。
+
+配置样例同时关闭 Hermes 的独立 gateway transcript hygiene；这不影响 `coc_frame` 每次请求执行，但可以避免另一个压缩器绕过本项目的提交边界改写累计对话。
+
 ## 测试
 
 测试不依赖 PyMuPDF，覆盖：
@@ -114,6 +141,7 @@ python coc/scripts/session_state.py archive "模组名"
 - DOCX 文本提取；
 - 会话初始化与同秒多次归档防覆盖；
 - canonical 骰子与 Skill 兼容入口。
+- 三帧稳定性、规则去重、场景卸载、对话提交边界和预算封闭失败。
 
 GitHub Actions 会在 Windows 和 Ubuntu、Python 3.10/3.12 上运行同一套测试。
 

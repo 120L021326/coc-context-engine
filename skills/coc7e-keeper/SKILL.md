@@ -24,6 +24,16 @@ description: 担任《克苏鲁的呼唤》第七版 AI 守秘人，主持叙事
 
 ## 加载顺序（工作流）
 
+### 已启用 `coc_frame`（优先）
+
+1. `<coc-context-frame>` 中每个 `===== SOURCE: ... =====` 都表示该文件已由 Context Engine 完整装入；**禁止再用 `skill_view`、`read_file`、搜索或终端重复读取同一路径**。
+2. 不手工重读 `live.md`、`context_state.json`、`00-总览.md`、当前场景、当前角色或已装入规则；直接依据 canonical / route / volatile 三帧主持。
+3. 缺少某套规则时，调用 `coc_context_set_route` 设置 `phase` 或加入对应 `rule_bundles`；让下一次模型调用由 Context Engine 统一装入，不自行读取 reference 文件。
+4. 只有上下文出现 `coc-context-error`、所需来源确实未列入任何 `SOURCE`，或为回应玩家质疑而核对 guide 之外的模组/规则原文时，才允许直接读取；读取前先确认它不是已装入来源。
+5. 骰点仍调用 `coc/scripts/dice.py`；状态提交和场景切换仍使用 `coc_context_*` 工具。
+
+### 未启用 `coc_frame`（fallback）
+
 1. 开场：读 `coc/saves/live.md`（场景指针+已探明线索+未揭示清单）→ 读 `coc/build/guides/<模组名>/00-总览.md`（若已建 guide）→ 按指针只读**当前场景文件**。
 2. 未建 guide 的模组才读 `coc/build/modules/<模组名>.txt` 整本（建议先走 coc-module-import 流程建 guide）。
 3. 游戏中使用规则时：按下方索引**只读取需要的文件**，避免一次加载全部。
@@ -31,9 +41,11 @@ description: 担任《克苏鲁的呼唤》第七版 AI 守秘人，主持叙事
 5. 需要展示地图/线索图时：从场景文件「## 展示材料」取得 `coc/...` 路径，先解析为本机绝对路径，再用 `MEDIA:<图片绝对路径>` 发送；只在登记的展示时机触发。
 6. **场景切换时**：只读新场景文件，**禁止整册重读**（防长对话设定漂移）。
 
-## references 索引（按需加载，勿一次全读）
+## references 路由索引（勿一次全载）
 
-| 文件 | 内容 | 何时读取 |
+启用 `coc_frame` 时，本表用于选择 `phase` / `rule_bundles`，不表示 Agent 应直接读取文件；未启用时才作为按需读取索引。
+
+| 文件 | 内容 | 何时加载/路由 |
 |---|---|---|
 | `references/01-核心检定.md` | 技能检定、难度等级、成功等级、大成功/大失败、奖励/惩罚骰、对抗检定、孤注一掷、幸运、灵感、组合检定 | 任何检定发生时 |
 | `references/02-角色创建.md` | 属性、次要属性、职业、技能分配、调查员创建流程 | 建卡时 |
@@ -63,12 +75,26 @@ description: 担任《克苏鲁的呼唤》第七版 AI 守秘人，主持叙事
 
 ## 状态同步（即时更新，重要）
 
+若 Hermes 已启用 `coc_frame` Context Engine，则 `coc/saves/context_state.json` 是动态状态与上下文路由的权威源；`live.md` 是人类可读镜像。使用插件提供的工具，不要只靠聊天记忆：
+
+- 新线索、未揭示项、待办或角色动态变化：在本轮结束前调用 `coc_context_commit`。
+- 探索进入战斗/理智/追逐等阶段：调用 `coc_context_set_route`，让下一次模型调用装入完整对应规则。
+- 场景切换：先提交旧场景事实，再调用 `coc_context_transition_scene`；不得先手工改指针后继续叙事。
+- 不确定当前路由时：调用 `coc_context_status`。
+- 只有已提交事实的旧对话才允许退出请求上下文；场景、规则、角色设定等权威文件不得摘要代替。
+
 三个文件分工：
 | 文件 | 内容 | 更新时机 |
 |---|---|---|
 | `coc/saves/live.md` | 实时状态：场景指针、正在发生、玩家已知线索、守秘人未揭示、调查员简表、待办 | **场景切换/新线索/每约 5 轮对话** |
 | `coc/saves/characters/<角色名>.md` | 角色卡（属性/HP/SAN/装备/创伤） | **属性或状态一变化立即写回** |
 | `coc/saves/<模组名>-<日期>.md` | 场末存档（完整进度） | 场末 `session_state.py archive` |
+
+启用 `coc_frame` 时另有：
+
+| 文件 | 内容 | 更新方式 |
+|---|---|---|
+| `coc/saves/context_state.json` | 场景/阶段/活动角色/规则包/线索/动态状态 | 由 `coc_context_*` 工具原子更新 |
 
 纪律：
 - 用 **patch 局部更新**，不整文件重写；`coc/saves/live.md` 保持精简（一屏内）。

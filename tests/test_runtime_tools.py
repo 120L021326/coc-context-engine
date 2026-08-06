@@ -76,7 +76,9 @@ class SessionStateTests(unittest.TestCase):
             third = session_state.archive("示例", root, at=moment)
             self.assertEqual(len({first, second, third}), 3)
             self.assertTrue(all(path.exists() for path in (first, second, third)))
+            self.assertTrue(all(path.with_suffix(".context.json").exists() for path in (first, second, third)))
             self.assertTrue((root / "saves" / "live.md").exists())
+            self.assertTrue((root / "saves" / "context_state.json").exists())
 
     def test_archive_rejects_path_traversal(self):
         with tempfile.TemporaryDirectory() as temporary:

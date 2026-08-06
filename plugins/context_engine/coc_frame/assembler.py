@@ -1,0 +1,373 @@
+"""Build three deterministic, cache-friendly CoC context frames."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+from copy import deepcopy
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from .dialogue import (
+    build_dialogue_window,
+    content_text,
+    current_turn_tool_trace,
+    dialogue_turn_count,
+)
+from .model import ContextState
+from .routing import rule_path, select_rule_bundles
+from .state_store import StateStore
+
+
+class ContextAssemblyError(RuntimeError):
+    pass
+
+
+class ContextBudgetError(ContextAssemblyError):
+    pass
+
+
+@dataclass(frozen=True)
+class AssembledContext:
+    messages: list[dict[str, Any]]
+    canonical_signature: str
+    route_signature: str
+    estimated_tokens: int
+    observed_turn: int
+    sources: tuple[str, ...]
+
+
+def _normalize_text(value: str) -> str:
+    return value.replace("\r\n", "\n").replace("\r", "\n").strip()
+
+
+def _digest(value: str) -> str:
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()[:16]
+
+
+def _estimate_tokens(messages: list[dict[str, Any]]) -> int:
+    # Conservative for Chinese-heavy prompts: one Unicode character ~= one token.
+    return sum(len(content_text(message.get("content"))) + 8 for message in messages)
+
+
+def _stable_json(value: Any) -> str:
+    return json.dumps(value, ensure_ascii=False, indent=2, sort_keys=True)
+
+
+def _safe_entity_name(value: str) -> str:
+    """Accept a display name, but never let it become a path traversal."""
+
+    name = str(value).strip()
+    if not name or name in {".", ".."} or Path(name).name != name:
+        raise ContextAssemblyError(f"角色名必须是单一路径名称: {value!r}")
+    if any(separator in name for separator in ("/", "\\")):
+        raise ContextAssemblyError(f"角色名不能包含路径分隔符: {value!r}")
+    return name
+
+
+class FrameAssembler:
+    """Assemble canonical, route, and volatile messages in a fixed order."""
+
+    def __init__(
+        self,
+        coc_root: Path,
+        *,
+        recent_messages: int = 12,
+        dialogue_summary_chars: int = 3_000,
+        dialogue_recent_chars: int = 8_000,
+        reserve_output_tokens: int = 4_096,
+    ):
+        self.coc_root = Path(coc_root).expanduser().resolve()
+        self.repository_root = self.coc_root.parent
+        self.store = StateStore(self.coc_root)
+        self.recent_messages = recent_messages
+        self.dialogue_summary_chars = dialogue_summary_chars
+        self.dialogue_recent_chars = dialogue_recent_chars
+        self.reserve_output_tokens = reserve_output_tokens
+
+    def _label(self, path: Path) -> str:
+        resolved = path.resolve()
+        try:
+            return resolved.relative_to(self.repository_root).as_posix()
+        except ValueError:
+            return resolved.name
+
+    def _source_block(self, path: Path, *, required: bool = True) -> tuple[str, str] | None:
+        if not path.is_file():
+            if required:
+                raise ContextAssemblyError(f"缺少上下文源文件: {path}")
+            return None
+        label = self._label(path)
+        content = _normalize_text(path.read_text(encoding="utf-8-sig"))
+        return label, f"\n===== SOURCE: {label} =====\n{content}\n"
+
+    def _overview_path(self, state: ContextState) -> Path:
+        return self.store.guide_dir(state.module) / "00-总览.md"
+
+    def _appendix_path(self, state: ContextState) -> Path | None:
+        guide = self.store.guide_dir(state.module)
+        preferred = guide / "附录-角色与怪物.md"
+        if preferred.is_file():
+            return preferred
+        matches = sorted(guide.glob("附录*角色*.md"), key=lambda path: path.name.casefold())
+        return matches[0] if matches else None
+
+    def _character_core_path(self, name: str) -> Path | None:
+        name = _safe_entity_name(name)
+        directory = self.coc_root / "saves" / "characters" / name
+        path = directory / "core.md"
+        return path if path.is_file() else None
+
+    def _character_dynamic_path(self, name: str) -> Path | None:
+        name = _safe_entity_name(name)
+        base = self.coc_root / "saves" / "characters"
+        split_state = base / name / "state.json"
+        if split_state.is_file():
+            return split_state
+        legacy = base / f"{name}.md"
+        return legacy if legacy.is_file() else None
+
+    def _npc_path(self, state: ContextState, name: str) -> Path | None:
+        name = _safe_entity_name(name)
+        guide = self.store.guide_dir(state.module)
+        for directory in ("characters", "角色", "npcs", "NPC"):
+            candidate = guide / directory / f"{name}.md"
+            if candidate.is_file():
+                return candidate
+        return None
+
+    def _canonical_body(self, state: ContextState) -> tuple[str, list[str]]:
+        source_paths: list[tuple[Path, bool]] = [
+            (self.repository_root / "SOUL.md", False),
+            (self.repository_root / "skills" / "coc7e-keeper" / "SKILL.md", True),
+            (rule_path(self.repository_root, "core-check"), True),
+            (self._overview_path(state), True),
+        ]
+        appendix = self._appendix_path(state)
+        if appendix:
+            source_paths.append((appendix, False))
+        for player in state.active_players:
+            core = self._character_core_path(player)
+            if core:
+                source_paths.append((core, False))
+
+        blocks: list[str] = []
+        labels: list[str] = []
+        for path, required in source_paths:
+            block = self._source_block(path, required=required)
+            if block:
+                label, text = block
+                labels.append(label)
+                blocks.append(text)
+        preamble = """<coc-context-frame tier="canonical">
+以下内容是不可压缩的权威事实源。不得用对话摘要覆盖或改写它。
+模组真相属于守秘人信息；只能按玩家已知状态逐步揭示。
+任何新事实、数值变化或场景变化在旧对话退出上下文前必须提交到状态工具。
+"""
+        return preamble + "".join(blocks) + "</coc-context-frame>", labels
+
+    def _route_body(self, state: ContextState, incoming_text: str) -> tuple[str, list[str]]:
+        scene_path = self.store.resolve_scene(state.module, state.scene, must_exist=True)
+        paths: list[Path] = [scene_path]
+        note = self.store.guide_dir(state.module) / "核对笔记.md"
+        if note.is_file():
+            paths.append(note)
+        for bundle in select_rule_bundles(state, incoming_text):
+            paths.append(rule_path(self.repository_root, bundle))
+        for npc in state.active_npcs:
+            npc_path = self._npc_path(state, npc)
+            if npc_path:
+                paths.append(npc_path)
+
+        blocks: list[str] = []
+        labels: list[str] = []
+        seen: set[Path] = set()
+        for path in paths:
+            resolved = path.resolve()
+            if resolved in seen:
+                continue
+            seen.add(resolved)
+            label, text = self._source_block(path, required=True)  # type: ignore[misc]
+            labels.append(label)
+            blocks.append(text)
+        preamble = f"""<coc-context-frame tier="route" module={json.dumps(state.module, ensure_ascii=False)} scene={json.dumps(state.scene, ensure_ascii=False)} phase={json.dumps(state.phase, ensure_ascii=False)}>
+本帧只包含当前场景、当前阶段完整规则和当前角色资料。
+旧场景内容不在本轮上下文中。以场景目的和出口控制推进。
+"""
+        return preamble + "".join(blocks) + "</coc-context-frame>", labels
+
+    def _dynamic_sources(self, state: ContextState) -> tuple[str, list[str]]:
+        blocks: list[str] = []
+        labels: list[str] = []
+        live = self._source_block(self.store.live_path, required=True)
+        if live:
+            label, text = live
+            labels.append(label)
+            blocks.append(text)
+        for player in state.active_players:
+            path = self._character_dynamic_path(player)
+            if path:
+                label, text = self._source_block(path, required=False)  # type: ignore[misc]
+                labels.append(label)
+                blocks.append(text)
+        return "".join(blocks), labels
+
+    @staticmethod
+    def _incoming_text(
+        request_messages: list[dict[str, Any]], incoming_message: dict[str, Any] | None
+    ) -> str:
+        if incoming_message:
+            text = content_text(incoming_message.get("content")).strip()
+            if text:
+                return text
+        for message in reversed(request_messages):
+            if message.get("role") == "user":
+                text = content_text(message.get("content")).strip()
+                if text and not text.startswith("<coc-context-frame"):
+                    return text
+        return ""
+
+    def assemble(
+        self,
+        request_messages: list[dict[str, Any]],
+        *,
+        conversation_messages: list[dict[str, Any]] | None = None,
+        incoming_message: dict[str, Any] | None = None,
+        budget_tokens: int = 0,
+    ) -> AssembledContext:
+        state = self.store.load()
+        if not state.module or not state.scene or state.scene.startswith("（"):
+            raise ContextAssemblyError(
+                "context_state.json/live.md 缺少有效的模组名或场景指针"
+            )
+        incoming_text = self._incoming_text(request_messages, incoming_message)
+        if not state.commit_tracking_started:
+            # Migration baseline: live.md/context_state.json is assumed to
+            # already contain the durable facts from turns preceding activation.
+            state.last_committed_turn = dialogue_turn_count(
+                conversation_messages, incoming_text=incoming_text
+            )
+            state.commit_tracking_started = True
+            state = self.store.save(state)
+        canonical_body, canonical_sources = self._canonical_body(state)
+        route_body, route_sources = self._route_body(state, incoming_text)
+        canonical_signature = _digest(canonical_body)
+        route_signature = _digest(route_body)
+        canonical_frame = canonical_body.replace(
+            '<coc-context-frame tier="canonical">',
+            f'<coc-context-frame tier="canonical" signature="{canonical_signature}">',
+            1,
+        )
+        route_frame = route_body.replace(
+            '<coc-context-frame tier="route"',
+            f'<coc-context-frame tier="route" signature="{route_signature}"',
+            1,
+        )
+
+        controls = [
+            deepcopy(message)
+            for message in request_messages
+            if message.get("role") in {"system", "developer"}
+        ]
+        fixed_messages = controls + [
+            {"role": "user", "content": canonical_frame},
+            {"role": "user", "content": route_frame},
+        ]
+        dynamic_sources, dynamic_labels = self._dynamic_sources(state)
+        tool_trace = current_turn_tool_trace(request_messages, incoming_text)
+        state_json = _stable_json(state.to_dict())
+        volatile_fixed = f"""<coc-context-frame tier="volatile">
+以下内容频繁变化；ROUTING STATE 是路由与游戏动态事实的权威源，优先于 live.md 和对话措辞。
+
+===== ROUTING STATE =====
+{state_json}
+{dynamic_sources}
+===== CURRENT TURN TOOL TRACE =====
+{tool_trace or '（无）'}
+
+===== CURRENT PLAYER INPUT =====
+{incoming_text}
+"""
+
+        budget_limited = budget_tokens > 0
+        usable_tokens = max(0, budget_tokens - self.reserve_output_tokens) if budget_limited else 0
+        fixed_estimate = _estimate_tokens(
+            fixed_messages + [{"role": "user", "content": volatile_fixed + "</coc-context-frame>"}]
+        )
+        if budget_limited and fixed_estimate > usable_tokens:
+            raise ContextBudgetError(
+                "权威上下文无法在不截断的情况下装入模型："
+                f"至少约 {fixed_estimate} tokens，可用 {usable_tokens} tokens。"
+                "请拆分总览、附录或当前场景，不能让压缩器摘要这些事实源。"
+            )
+
+        if budget_limited:
+            dialogue_budget = max(0, usable_tokens - fixed_estimate)
+            summary_chars = min(self.dialogue_summary_chars, dialogue_budget // 3)
+            recent_chars = min(
+                self.dialogue_recent_chars, max(0, dialogue_budget - summary_chars)
+            )
+        else:
+            summary_chars = self.dialogue_summary_chars
+            recent_chars = self.dialogue_recent_chars
+        window = build_dialogue_window(
+            conversation_messages,
+            incoming_text=incoming_text,
+            dialogue_floor_turn=state.dialogue_floor_turn,
+            last_committed_turn=state.last_committed_turn,
+            recent_messages=self.recent_messages,
+            summary_chars=summary_chars,
+            recent_chars=recent_chars,
+        )
+        volatile_frame = volatile_fixed + f"""
+
+===== COMPACTED OLDER DIALOGUE =====
+{window.summary or '（无）'}
+
+===== RECENT DIALOGUE =====
+{window.recent or '（无）'}
+</coc-context-frame>"""
+        messages = fixed_messages + [{"role": "user", "content": volatile_frame}]
+        estimated = _estimate_tokens(messages)
+        if budget_limited and estimated > usable_tokens:
+            # Only dialogue may be dropped; canonical, route, live, state, and current input stay exact.
+            if window.uncommitted_turns:
+                raise ContextBudgetError(
+                    "未提交对话超过上下文预算，拒绝丢弃："
+                    f"turns={list(window.uncommitted_turns)}。"
+                    "请先调用 coc_context_commit。"
+                )
+            volatile_frame = volatile_fixed + "\n\n===== DIALOGUE =====\n（对话因预算不足已省略；权威状态未截断。）\n</coc-context-frame>"
+            messages = fixed_messages + [{"role": "user", "content": volatile_frame}]
+            estimated = _estimate_tokens(messages)
+        if budget_limited and estimated > usable_tokens:
+            raise ContextBudgetError(
+                f"移除对话后仍需约 {estimated} tokens，可用 {usable_tokens} tokens；拒绝截断权威资料。"
+            )
+        return AssembledContext(
+            messages=messages,
+            canonical_signature=canonical_signature,
+            route_signature=route_signature,
+            estimated_tokens=estimated,
+            observed_turn=window.total_turns + (1 if incoming_text else 0),
+            sources=tuple(canonical_sources + route_sources + dynamic_labels),
+        )
+
+
+def resolve_coc_root(explicit: str | os.PathLike[str] | None = None) -> Path:
+    raw = explicit or os.environ.get("COC_ROOT")
+    if raw:
+        return Path(raw).expanduser().resolve()
+    current = Path.cwd().resolve()
+    candidates = [current, current / "coc"]
+    candidates.extend(parent / "coc" for parent in current.parents)
+    for candidate in candidates:
+        if candidate.name == "coc" and (candidate / "scripts").is_dir():
+            return candidate.resolve()
+        if (candidate / "scripts").is_dir() and (candidate / "saves").exists():
+            return candidate.resolve()
+    raise ContextAssemblyError(
+        "找不到 coc 运行时根。请设置 COC_ROOT，或从包含 coc/ 的项目目录启动 Hermes。"
+    )

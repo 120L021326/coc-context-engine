@@ -1,0 +1,12 @@
+# Merge into the active Hermes profile's config.yaml.
+context:
+  engine: coc_frame
+
+# coc_frame owns request-local compaction. Keep Hermes gateway hygiene from
+# rewriting the persisted dialogue transcript behind its commit boundary.
+compression:
+  enabled: false
+
+# For Claude/OpenRouter/Nous Portal, a longer TTL benefits slower TRPG turns.
+prompt_caching:
+  cache_ttl: "1h"
