@@ -240,7 +240,10 @@ class FrameAssembler:
         state = self.store.load()
         if not state.module or not state.scene or state.scene.startswith("（"):
             raise ContextAssemblyError(
-                "context_state.json/live.md 缺少有效的模组名或场景指针"
+                "context_state.json/live.md 缺少有效的模组名或场景指针。"
+                "这是 bootstrap 状态：不要开始剧情；从 "
+                "coc_context_list_modules 取得非剧透目录，让玩家选择后调用 "
+                "coc_context_start_session；不要自行读取所有 guide。"
             )
         incoming_text = self._incoming_text(request_messages, incoming_message)
         if not state.commit_tracking_started:

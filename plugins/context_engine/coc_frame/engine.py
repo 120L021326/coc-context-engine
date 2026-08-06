@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import json
 import threading
+from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
 from .assembler import FrameAssembler, resolve_coc_root
-from .dialogue import dialogue_turn_count
+from .dialogue import content_text, current_turn_tool_trace, dialogue_turn_count
 from .model import PHASES
 from .routing import RULE_FILES
 
@@ -90,18 +91,42 @@ class CocFrameEngine(ContextEngine):
             for item in request_messages
             if item.get("role") in {"system", "developer"}
         ]
-        return controls + [
+        current_input = next(
+            (
+                deepcopy(item)
+                for item in reversed(request_messages)
+                if item.get("role") == "user"
+                and not str(item.get("content", "")).startswith("<coc-context-frame")
+            ),
+            None,
+        )
+        incoming_text = (
+            content_text(current_input.get("content")).strip()
+            if current_input
+            else ""
+        )
+        tool_trace = current_turn_tool_trace(request_messages, incoming_text)
+        trace_block = (
+            "\n\n本轮已经执行的工具调用与结果（可据此继续 bootstrap，"
+            "不得重复调用已成功的工具）：\n"
+            f"{tool_trace}"
+            if tool_trace
+            else ""
+        )
+        safe_messages = controls + ([current_input] if current_input else [])
+        safe_messages.append(
             {
                 "role": "user",
                 "content": (
                     "<coc-context-error>\n"
                     "CoC 权威上下文组装失败。停止主持，不得凭记忆补写剧情或规则；"
-                    "请向用户报告以下错误：\n"
-                    f"{message}\n"
+                    "请按错误原因进入 bootstrap、修复来源或向用户报告：\n"
+                    f"{message}{trace_block}\n"
                     "</coc-context-error>"
                 ),
             }
-        ]
+        )
+        return safe_messages
 
     def select_context(
         self,
@@ -122,6 +147,13 @@ class CocFrameEngine(ContextEngine):
         # original request. That would leak the append-only transcript back
         # into the provider call, so this engine deliberately fails closed.
         except Exception as exc:
+            incoming_text = content_text(
+                (incoming_message or {}).get("content")
+            ).strip()
+            with self._lock:
+                self._last_observed_turn = dialogue_turn_count(
+                    conversation_messages, incoming_text=incoming_text
+                ) + (1 if incoming_text else 0)
             return self._safe_error_context(request_messages, str(exc))
         with self._lock:
             self._last_canonical_signature = assembled.canonical_signature
@@ -211,6 +243,26 @@ class CocFrameEngine(ContextEngine):
     def get_tool_schemas(self) -> list[dict[str, Any]]:
         return [
             {
+                "name": "coc_context_list_modules",
+                "description": "列出可直接主持的非剧透模组目录，以及仍需导入或配置无效的模组。",
+                "parameters": {"type": "object", "properties": {}},
+            },
+            {
+                "name": "coc_context_start_session",
+                "description": "玩家选定模组后，按 manifest 的起始场景原子开局；已有活动跑团时拒绝覆盖。",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "module": {"type": "string"},
+                        "active_players": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                        },
+                    },
+                    "required": ["module"],
+                },
+            },
+            {
                 "name": "coc_context_status",
                 "description": "查看 CoC 当前模组、场景、阶段、规则包和已提交状态。",
                 "parameters": {"type": "object", "properties": {}},
@@ -265,35 +317,41 @@ class CocFrameEngine(ContextEngine):
             },
         ]
 
+    def _tool_observed_turn(self, kwargs: dict[str, Any]) -> int:
+        tool_messages = kwargs.get("messages") or kwargs.get("conversation_messages")
+        return (
+            dialogue_turn_count(tool_messages)
+            if tool_messages
+            else self._last_observed_turn
+        )
+
     def handle_tool_call(self, name: str, args: dict[str, Any], **kwargs: Any) -> str:
         try:
             store = self._assembler().store
-            if name == "coc_context_status":
-                result: Any = store.load().to_dict()
+            response_key = "state"
+            if name == "coc_context_list_modules":
+                result: Any = store.list_modules()
+                response_key = "result"
+            elif name == "coc_context_start_session":
+                start_args = dict(args)
+                start_args["dialogue_floor_turn"] = self._tool_observed_turn(kwargs)
+                result = store.start_session(**start_args).to_dict()
+            elif name == "coc_context_status":
+                result = store.load().to_dict()
             elif name == "coc_context_set_route":
                 result = store.set_route(**args).to_dict()
             elif name == "coc_context_commit":
                 commit_args = dict(args)
                 if "last_committed_turn" not in commit_args:
-                    tool_messages = kwargs.get("messages") or kwargs.get(
-                        "conversation_messages"
-                    )
-                    commit_args["last_committed_turn"] = (
-                        dialogue_turn_count(tool_messages)
-                        if tool_messages
-                        else self._last_observed_turn
+                    commit_args["last_committed_turn"] = self._tool_observed_turn(
+                        kwargs
                     )
                 result = store.commit(**commit_args).to_dict()
             elif name == "coc_context_transition_scene":
                 transition_args = dict(args)
                 if "dialogue_floor_turn" not in transition_args:
-                    tool_messages = kwargs.get("messages") or kwargs.get(
-                        "conversation_messages"
-                    )
                     transition_args["dialogue_floor_turn"] = (
-                        dialogue_turn_count(tool_messages)
-                        if tool_messages
-                        else self._last_observed_turn
+                        self._tool_observed_turn(kwargs)
                     )
                 result = store.transition_scene(**transition_args).to_dict()
             else:
@@ -303,7 +361,9 @@ class CocFrameEngine(ContextEngine):
                     sort_keys=True,
                 )
             return json.dumps(
-                {"ok": True, "state": result}, ensure_ascii=False, sort_keys=True
+                {"ok": True, response_key: result},
+                ensure_ascii=False,
+                sort_keys=True,
             )
         except Exception as exc:
             return json.dumps(

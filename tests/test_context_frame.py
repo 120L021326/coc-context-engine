@@ -53,10 +53,24 @@ class ContextFrameFixture(unittest.TestCase):
         (endgame / "SKILL.md").write_text("ENDGAME-RULE", encoding="utf-8")
 
         (guide / "00-总览.md").write_text("MODULE-CANONICAL-TRUTH", encoding="utf-8")
-        (guide / "01-旧场景.md").write_text("OLD-SCENE-UNIQUE", encoding="utf-8")
+        old_scene = guide / "01-旧场景.md"
+        old_scene.write_text("OLD-SCENE-UNIQUE", encoding="utf-8")
         (guide / "02-新场景.md").write_text("NEW-SCENE-UNIQUE", encoding="utf-8")
         (guide / "核对笔记.md").write_text("AUDIT-NOTE", encoding="utf-8")
         (guide / "附录-角色与怪物.md").write_text("NPC-CANONICAL", encoding="utf-8")
+        (guide / "manifest.json").write_text(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "id": guide.name,
+                    "title": "Test Module",
+                    "player_summary": "A spoiler-free test premise.",
+                    "entry_scene": old_scene.name,
+                },
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
         character = self.coc_root / "saves" / "characters" / "林雁"
         (character / "core.md").write_text("CHARACTER-CORE-STABLE", encoding="utf-8")
         (character / "state.json").write_text(
@@ -110,12 +124,81 @@ class ContextFrameTests(ContextFrameFixture):
         skill = (REPO_ROOT / "skills" / "coc7e-keeper" / "SKILL.md").read_text(
             encoding="utf-8"
         )
+        import_skill = (
+            REPO_ROOT / "skills" / "coc-module-import" / "SKILL.md"
+        ).read_text(encoding="utf-8")
         soul = (REPO_ROOT / "SOUL.md").read_text(encoding="utf-8")
         self.assertIn("已启用 `coc_frame`（优先）", skill)
         self.assertIn("禁止再用 `skill_view`、`read_file`", skill)
         self.assertIn("调用 `coc_context_set_route`", skill)
         self.assertIn("未启用 `coc_frame`（fallback）", skill)
+        self.assertIn("未选择模组或场景（bootstrap）", skill)
+        self.assertIn("不得手工修改 `context_state.json` 或 `live.md`", skill)
+        self.assertIn("`coc_context_list_modules`", skill)
+        self.assertIn("coc_context_start_session", skill)
+        self.assertIn("## manifest.json 规范", import_skill)
         self.assertIn("禁止再用 `skill_view`、`read_file`", soul)
+        self.assertIn("场景切换走 `coc_context_transition_scene`", soul)
+
+    def test_example_manifest_points_to_existing_entry_scene(self):
+        example = REPO_ROOT / "examples" / "雾港来信"
+        manifest = json.loads(
+            (example / "manifest.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(manifest["schema_version"], 1)
+        self.assertEqual(manifest["id"], example.name)
+        self.assertTrue((example / "00-总览.md").is_file())
+        self.assertTrue((example / manifest["entry_scene"]).is_file())
+
+    def test_uninitialized_route_fails_closed_and_preserves_current_input(self):
+        (self.coc_root / "saves" / "context_state.json").unlink()
+        (self.coc_root / "saves" / "live.md").unlink()
+        selected = self.select("我要开始一局新游戏")
+        joined = "\n".join(str(message.get("content", "")) for message in selected)
+        self.assertIn("coc-context-error", joined)
+        self.assertIn("bootstrap", joined)
+        self.assertIn("我要开始一局新游戏", joined)
+        self.assertNotIn("MODULE-CANONICAL-TRUTH", joined)
+
+    def test_bootstrap_failure_preserves_current_turn_tool_result(self):
+        (self.coc_root / "saves" / "context_state.json").unlink()
+        (self.coc_root / "saves" / "live.md").unlink()
+        incoming = {"role": "user", "content": "请列出可用模组"}
+        request = [
+            self.system,
+            incoming,
+            {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": "catalog-1",
+                        "type": "function",
+                        "function": {
+                            "name": "coc_context_list_modules",
+                            "arguments": "{}",
+                        },
+                    }
+                ],
+            },
+            {
+                "role": "tool",
+                "name": "coc_context_list_modules",
+                "tool_call_id": "catalog-1",
+                "content": "CATALOG-RESULT-UNIQUE",
+            },
+        ]
+        selected = self.engine.select_context(
+            request,
+            conversation_messages=[],
+            incoming_message=incoming,
+            budget_tokens=100_000,
+        )
+        joined = "\n".join(str(message.get("content", "")) for message in selected)
+        self.assertIn("coc-context-error", joined)
+        self.assertIn("CATALOG-RESULT-UNIQUE", joined)
+        self.assertIn("不得重复调用已成功的工具", joined)
+        self.assertNotIn("MODULE-CANONICAL-TRUTH", joined)
 
     def test_three_frames_keep_stable_prefix(self):
         first = self.select("我查看窗户")
@@ -239,6 +322,84 @@ class ContextFrameTests(ContextFrameFixture):
         self.assertEqual(result["state"]["phase"], "combat")
         selected = self.select("守秘人让敌人行动")
         self.assertIn("COMBAT-RULE-EXACT", selected[2]["content"])
+
+    def test_module_catalog_is_non_spoiler_and_reports_unprepared_sources(self):
+        raw_module = self.coc_root / "mod" / "Raw Module"
+        raw_module.mkdir(parents=True)
+        result = json.loads(
+            self.engine.handle_tool_call("coc_context_list_modules", {})
+        )
+        self.assertTrue(result["ok"])
+        catalog = result["result"]
+        self.assertEqual(catalog["ready"][0]["title"], "Test Module")
+        self.assertEqual(
+            catalog["ready"][0]["player_summary"],
+            "A spoiler-free test premise.",
+        )
+        self.assertNotIn("entry_scene", catalog["ready"][0])
+        self.assertNotIn("MODULE-CANONICAL-TRUTH", json.dumps(result))
+        self.assertEqual(catalog["needs_import"][0]["id"], "Raw Module")
+
+    def test_start_session_uses_manifest_boundary_and_refuses_overwrite(self):
+        (self.coc_root / "saves" / "context_state.json").unlink()
+        (self.coc_root / "saves" / "live.md").unlink()
+        bootstrap_messages = [
+            {"role": "user", "content": "start"},
+            {"role": "assistant", "content": "choose"},
+            {"role": "user", "content": "Test Module"},
+        ]
+        result = json.loads(
+            self.engine.handle_tool_call(
+                "coc_context_start_session",
+                {"module": "测试模组", "active_players": ["林雁"]},
+                messages=bootstrap_messages,
+            )
+        )
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["state"]["scene"], "01-旧场景.md")
+        self.assertEqual(result["state"]["active_players"], ["林雁"])
+        self.assertEqual(result["state"]["dialogue_floor_turn"], 2)
+        self.assertEqual(result["state"]["last_committed_turn"], 2)
+        self.assertTrue((self.coc_root / "saves" / "live.md").is_file())
+
+        second = json.loads(
+            self.engine.handle_tool_call(
+                "coc_context_start_session", {"module": "测试模组"}
+            )
+        )
+        self.assertFalse(second["ok"])
+        self.assertIn("拒绝覆盖", second["error"])
+
+    def test_invalid_manifest_is_not_startable(self):
+        invalid = self.coc_root / "build" / "guides" / "Invalid"
+        invalid.mkdir()
+        (invalid / "00-总览.md").write_text("SECRET", encoding="utf-8")
+        (invalid / "manifest.json").write_text(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "id": "Invalid",
+                    "title": "Invalid",
+                    "player_summary": "Safe premise",
+                    "entry_scene": "../outside.md",
+                }
+            ),
+            encoding="utf-8",
+        )
+        result = json.loads(
+            self.engine.handle_tool_call("coc_context_list_modules", {})
+        )
+        unavailable = {
+            item["id"]: item["reason"]
+            for item in result["result"]["unavailable"]
+        }
+        self.assertIn("Invalid", unavailable)
+        self.assertIn("entry_scene", unavailable["Invalid"])
+
+    def test_bootstrap_tools_are_registered(self):
+        names = {schema["name"] for schema in self.engine.get_tool_schemas()}
+        self.assertIn("coc_context_list_modules", names)
+        self.assertIn("coc_context_start_session", names)
 
     def test_hermes_register_entrypoint_registers_engine(self):
         class Collector:

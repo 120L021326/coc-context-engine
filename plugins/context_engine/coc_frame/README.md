@@ -8,6 +8,34 @@
 
 The full Hermes session transcript remains in its database. Only the request-local message list is replaced. In other words, this controls what the model sees, without destroying the audit history stored by Hermes.
 
+## Bootstrap and module manifests
+
+An uninitialized route fails closed and keeps the current player input. The agent then uses:
+
+1. `coc_context_list_modules` to get a non-spoiler catalog;
+2. `coc_context_start_session` after the player chooses a module.
+
+Every runnable guide requires:
+
+```text
+coc/build/guides/<module>/
+├── manifest.json
+├── 00-总览.md
+└── <entry_scene>.md
+```
+
+```json
+{
+  "schema_version": 1,
+  "id": "雾港来信",
+  "title": "雾港来信",
+  "player_summary": "A spoiler-free premise shown to players.",
+  "entry_scene": "01-码头办公室.md"
+}
+```
+
+The catalog exposes only `id`, `title`, and `player_summary`. It never reads overview text or returns `entry_scene`. While the route is still uninitialized, the fail-closed bootstrap message retains only the current player input and the current turn's tool trace. This lets the model consume a successful catalog result without replaying historical dialogue or calling the same tool again. Starting a session validates the manifest and files, takes the entry scene only from the manifest, atomically writes both runtime state files, sets a dialogue floor after bootstrap, and refuses to overwrite an active session.
+
 ## Install
 
 Copy this whole directory next to the target Hermes installation's context-engine loader:
@@ -42,7 +70,7 @@ The plugin requires a Hermes version whose `ContextEngine` exposes `select_conte
 
 ## Runtime state
 
-Initialize a game normally:
+The preferred initialization path is the two bootstrap tools. Manual initialization remains available for administration and compatibility:
 
 ```bash
 python coc/scripts/session_state.py init "模组名" --scene "01-开场.md"
@@ -67,6 +95,8 @@ Important boundaries in the JSON state:
 
 ## Engine tools
 
+- `coc_context_list_modules`: return ready, needs-import, and invalid module entries without exposing overview secrets or entry scenes.
+- `coc_context_start_session`: atomically initialize the selected manifest-backed module and optional active players; refuse to overwrite an active session.
 - `coc_context_status`: inspect the current route.
 - `coc_context_set_route`: switch exploration/combat/sanity/chase/healing/etc.
 - `coc_context_commit`: persist clues, hidden terms, pending items, summaries, and character state before dialogue can be compacted.

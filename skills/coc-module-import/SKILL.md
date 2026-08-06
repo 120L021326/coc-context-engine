@@ -22,11 +22,31 @@ PDF 位于 `coc/mod/<模组名>/`，输出 `coc/build/modules/<模组名>.txt`�
 2. **扫描展示材料**：`ls "coc/mod/<模组名>/展示材料和地图/"`（中文路径用 terminal，勿用 search_files）列出全部 png/jpg，逐张记下文件名——guide 的「展示材料」节要登记每一张。
 3. **划分场景**：按 地点/时间线/主题 把相邻内容合并为场景（同一地点、同一晚、同一调查阶段合并；独立事件拆分）。每场景一文件；章节标题行（引言/场景名/结局/附录等）是天然边界。
 4. **直接写文件**：在 `coc/build/guides/<模组名>/` 下直接写完全部文件：
+   - `manifest.json`：机器可读的非剧透目录信息和真实起始场景（格式见下）
    - `00-总览.md`：模组信息、一句话、主线线索链、场景文件清单、使用方式、**展示材料总表**
    - `01-<守秘人背景/导入>.md`：真相背景 + 委托开场 + 前期调查
    - `02-场景-<场景名>.md`：每场景一个
    - `附录-角色与怪物.md`：NPC/怪物数据卡
 5. 更新 `coc/references/adventures/索引.md`（登记模组 + guide 路径；该目录由用户自建，模组剧情/PDF 不入库）。
+
+## manifest.json 规范
+
+每个 guide 必须生成：
+
+```json
+{
+  "schema_version": 1,
+  "id": "模组目录名",
+  "title": "向玩家展示的标题",
+  "player_summary": "不含真相、凶手、怪物和后期线索的简介",
+  "entry_scene": "01-真实开场.md"
+}
+```
+
+- `id` 必须与 `coc/build/guides/<模组名>/` 的目录名完全一致。
+- `player_summary` 只供 `coc_context_list_modules` 展示，严禁写入守秘人秘密。
+- `entry_scene` 必须是该 guide 内真实存在的单个 Markdown 文件名，不得使用绝对路径、子目录或 `..`。
+- `coc_context_start_session` 从 manifest 读取起始场景；不要让 Agent 猜测或传入场景路径。
 
 ## guide 文件规范
 
@@ -58,6 +78,7 @@ PDF 位于 `coc/mod/<模组名>/`，输出 `coc/build/modules/<模组名>.txt`�
 ## 原则
 - **精炼**：场景文件只收录主持本场景所需信息；跨场景背景放 `00-总览.md` 或 `01-`。
 - **完整**：该场景的线索、检定、NPC 台词、隐藏信息必须齐，主持时不再翻全书。
+- **可启动**：`manifest.json`、`00-总览.md` 和 `entry_scene` 缺一不可；否则目录工具将模组标为不可用。
 - **原文为准**：guide 是整理稿，玩家质疑时回查 `coc/build/modules/<模组名>.txt`。
 - **不建中间产物**：不生成 raw/ 分块、不写分割配置，一次读完、一次写完。
 - 页码标注（pXX-pXX）写入场景文件头，方便回查原文。

@@ -71,7 +71,7 @@ coc/
 ├── build/
 │   ├── extracted/                      # 规则书提取文本
 │   ├── modules/<模组名>.txt            # 模组提取文本
-│   └── guides/<模组名>/                # 场景级 guide
+│   └── guides/<模组名>/                # manifest.json + 场景级 guide
 ├── saves/
 │   ├── live.md                         # 当前会话的精简状态
 │   ├── context_state.json               # 上下文路由与动态事实权威状态
@@ -98,9 +98,11 @@ python coc/scripts/extract_docx_pkg.py "模组名"
 python coc/scripts/extract_docx_pkg.py --input "某个目录或文件.docx" --output "输出.txt"
 ```
 
-输出统一位于 `coc/build/modules/<模组名>.txt`。然后让 Agent 按 `coc-module-import` 将全文整理为 `coc/build/guides/<模组名>/` 下的场景文件。
+输出统一位于 `coc/build/modules/<模组名>.txt`。然后让 Agent 按 `coc-module-import` 将全文整理为 `coc/build/guides/<模组名>/` 下的 `manifest.json`、总览和场景文件。
 
 ## 开始和保存游戏
+
+启用 `coc_frame` 后，Agent 使用 `coc_context_list_modules` 展示非剧透目录，并在玩家选择后调用 `coc_context_start_session`；起始场景来自 guide 的 `manifest.json`，无需玩家或 Agent 提供路径。以下命令仍保留为手工管理/兼容入口：
 
 ```bash
 python coc/scripts/session_state.py init "模组名" --scene "01-开场.md"
@@ -131,6 +133,8 @@ python coc/scripts/context_frame_preview.py --incoming "我检查房门" --summa
 
 只有已经通过 `coc_context_commit` 提交为持久状态的旧对话允许被摘录或移出请求。未提交对话放不进预算时会明确报错；规则、剧情总览、当前场景、角色设定和状态文件都不会被截断。场景切换由 `coc_context_transition_scene` 原子更新 JSON 与 `live.md`，把旧场景摘要保存到 `scene_history`，并用 `dialogue_floor_turn` 建立硬边界，使旧场景逐字对话也不再进入新场景请求。
 
+未选择模组时，引擎封闭失败并保留玩家输入。`coc_context_list_modules` 只返回 manifest 的非剧透标题/简介；`coc_context_start_session` 验证总览和入口场景、拒绝覆盖活动局，并原子创建状态文件。Bootstrap 工具定义保持稳定；开局前的本轮工具结果附在封闭错误边界末端，使 Agent 能展示目录而不重复调用，开局后的工具结果只进入末端 Volatile，不破坏稳定前缀。
+
 配置样例同时关闭 Hermes 的独立 gateway transcript hygiene；这不影响 `coc_frame` 每次请求执行，但可以避免另一个压缩器绕过本项目的提交边界改写累计对话。
 
 ## 测试
@@ -143,6 +147,7 @@ python coc/scripts/context_frame_preview.py --incoming "我检查房门" --summa
 - 会话初始化与同秒多次归档防覆盖；
 - canonical 骰子与 Skill 兼容入口。
 - 三帧稳定性、规则去重、场景卸载、对话提交边界和预算封闭失败。
+- manifest 校验、非剧透模组目录、原子开局和活动局防覆盖。
 
 GitHub Actions 会在 Windows 和 Ubuntu、Python 3.10/3.12 上运行同一套测试。
 

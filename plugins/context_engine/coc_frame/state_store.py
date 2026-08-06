@@ -20,6 +20,33 @@ _SCENE_RE = re.compile(r"场景指针：([^\r\n]+)")
 _LIVE_HEADER_RE = re.compile(
     r"^>\s*最后同步：.*?｜\s*场景指针：[^\r\n]+$", re.MULTILINE
 )
+_MANIFEST_NAME = "manifest.json"
+
+
+def _initial_live_text(module: str, scene: str, active_players: list[str]) -> str:
+    player_rows = [f"| {name} |  |  |  |  |  |" for name in active_players]
+    if not player_rows:
+        player_rows = ["|  |  |  |  |  |  |"]
+    return f"""# 实时状态（live）· {module}
+
+> 最后同步：{datetime.now():%Y-%m-%d %H:%M} ｜ 场景指针：{scene}
+
+## 当前场景
+- 正在发生：
+- 玩家已知线索（可展示）：
+- 守秘人未揭示（禁止进入玩家选项）：
+
+## 调查员
+| 角色 | HP | SAN | MP | Luck | 状态 |
+|---|---|---|---|---|---|
+{chr(10).join(player_rows)}
+
+## 待办 / 出口
+-
+
+## 本场简史
+-
+"""
 
 
 def _atomic_write_text(path: Path, content: str) -> None:
@@ -148,7 +175,153 @@ class StateStore:
 
     def guide_dir(self, module: str) -> Path:
         module = _safe_component(module, "模组名")
-        return self.coc_root / "build" / "guides" / module
+        guides_root = (self.coc_root / "build" / "guides").resolve()
+        candidate = (guides_root / module).resolve()
+        try:
+            candidate.relative_to(guides_root)
+        except ValueError as exc:
+            raise ValueError(f"模组目录越出 guides 根目录: {module}") from exc
+        return candidate
+
+    def load_module_manifest(self, module: str) -> dict[str, Any]:
+        module = _safe_component(module, "模组名")
+        guide = self.guide_dir(module)
+        manifest_path = guide / _MANIFEST_NAME
+        if not manifest_path.is_file():
+            raise FileNotFoundError(f"模组 {module!r} 缺少 {_MANIFEST_NAME}")
+        try:
+            value = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
+        except json.JSONDecodeError as exc:
+            raise ValueError(f"模组 {module!r} 的 manifest.json 不是有效 JSON") from exc
+        if not isinstance(value, dict):
+            raise ValueError(f"模组 {module!r} 的 manifest.json 必须是对象")
+        if value.get("schema_version") != 1:
+            raise ValueError(f"模组 {module!r} 的 manifest schema_version 必须为 1")
+
+        manifest_id = _safe_component(value.get("id", ""), "manifest.id")
+        if manifest_id != module:
+            raise ValueError(
+                f"manifest.id 必须与 guide 目录名一致: {manifest_id!r} != {module!r}"
+            )
+        title = str(value.get("title", "")).strip()
+        player_summary = str(value.get("player_summary", "")).strip()
+        entry_scene = _safe_component(value.get("entry_scene", ""), "entry_scene")
+        if not title:
+            raise ValueError(f"模组 {module!r} 的 manifest.title 不能为空")
+        if not player_summary:
+            raise ValueError(f"模组 {module!r} 的 manifest.player_summary 不能为空")
+        if not (guide / "00-总览.md").is_file():
+            raise FileNotFoundError(f"模组 {module!r} 缺少 00-总览.md")
+        try:
+            self.resolve_scene(module, entry_scene, must_exist=True)
+        except FileNotFoundError as exc:
+            raise FileNotFoundError(
+                f"模组 {module!r} 的 manifest.entry_scene 文件不存在"
+            ) from exc
+        return {
+            "schema_version": 1,
+            "id": manifest_id,
+            "title": title,
+            "player_summary": player_summary,
+            "entry_scene": entry_scene,
+        }
+
+    def list_modules(self) -> dict[str, list[dict[str, Any]]]:
+        """Return a non-spoiler catalog without reading module overview text."""
+
+        ready: list[dict[str, Any]] = []
+        unavailable: list[dict[str, Any]] = []
+        guide_ids: set[str] = set()
+        guides_root = self.coc_root / "build" / "guides"
+        if guides_root.is_dir():
+            for guide in sorted(
+                (path for path in guides_root.iterdir() if path.is_dir()),
+                key=lambda path: path.name.casefold(),
+            ):
+                module = guide.name
+                guide_ids.add(module)
+                try:
+                    manifest = self.load_module_manifest(module)
+                except (FileNotFoundError, ValueError) as exc:
+                    unavailable.append({"id": module, "reason": str(exc)})
+                    continue
+                ready.append(
+                    {
+                        "id": manifest["id"],
+                        "title": manifest["title"],
+                        "player_summary": manifest["player_summary"],
+                    }
+                )
+
+        source_ids: dict[str, set[str]] = {}
+        modules_root = self.coc_root / "mod"
+        if modules_root.is_dir():
+            for path in modules_root.iterdir():
+                if path.is_dir():
+                    source_ids.setdefault(path.name, set()).add("source_package")
+        extracted_root = self.coc_root / "build" / "modules"
+        if extracted_root.is_dir():
+            for path in extracted_root.glob("*.txt"):
+                if path.is_file():
+                    source_ids.setdefault(path.stem, set()).add("extracted_text")
+
+        ready_ids = {item["id"] for item in ready}
+        needs_import = [
+            {"id": module, "sources": sorted(sources)}
+            for module, sources in sorted(source_ids.items(), key=lambda item: item[0].casefold())
+            if module not in ready_ids and module not in guide_ids
+        ]
+        return {
+            "ready": ready,
+            "needs_import": needs_import,
+            "unavailable": unavailable,
+        }
+
+    def start_session(
+        self,
+        module: str,
+        *,
+        active_players: list[str] | None = None,
+        dialogue_floor_turn: int = 0,
+    ) -> ContextState:
+        """Atomically initialize a manifest-backed session without overwriting one."""
+
+        with self._lock:
+            self._recover_transition()
+            if self.state_path.exists() or self.live_path.exists():
+                current = self.load()
+                if (
+                    current.module
+                    and current.scene
+                    and not current.scene.startswith("（")
+                ):
+                    raise ValueError(
+                        "已有活动跑团，拒绝覆盖："
+                        f"module={current.module!r}, scene={current.scene!r}。"
+                        "请先归档或结束当前跑团。"
+                    )
+
+            manifest = self.load_module_manifest(module)
+            players = [
+                _safe_component(name, "调查员名") for name in (active_players or [])
+            ]
+            floor = max(0, int(dialogue_floor_turn))
+            state = ContextState(
+                module=manifest["id"],
+                scene=manifest["entry_scene"],
+                phase="exploration",
+                active_players=players,
+                dialogue_floor_turn=floor,
+                last_committed_turn=floor,
+                commit_tracking_started=True,
+            ).normalized()
+            live = _initial_live_text(state.module, state.scene, state.active_players)
+            journal = {"state": state.to_dict(), "live": live}
+            _atomic_write_json(self.journal_path, journal)
+            _atomic_write_json(self.state_path, journal["state"])
+            _atomic_write_text(self.live_path, journal["live"])
+            self.journal_path.unlink(missing_ok=True)
+            return state
 
     def resolve_scene(self, module: str, scene: str, *, must_exist: bool = True) -> Path:
         guide_dir = self.guide_dir(module).resolve()
