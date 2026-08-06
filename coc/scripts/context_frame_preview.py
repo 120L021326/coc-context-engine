@@ -8,6 +8,7 @@ import json
 import sys
 from pathlib import Path
 
+from console_io import safe_print
 from runtime_paths import get_coc_root
 
 
@@ -47,10 +48,10 @@ def main() -> int:
             budget_tokens=args.budget,
         )
     except Exception as exc:
-        print(f"错误: {exc}", file=sys.stderr)
+        safe_print(f"错误: {exc}", file=sys.stderr)
         return 1
 
-    print(
+    safe_print(
         json.dumps(
             {
                 "canonical_signature": assembled.canonical_signature,
@@ -64,11 +65,10 @@ def main() -> int:
     )
     if not args.summary:
         for index, message in enumerate(assembled.messages):
-            print(f"\n===== MESSAGE {index}: {message['role']} =====")
-            print(message.get("content", ""))
+            safe_print(f"\n===== MESSAGE {index}: {message['role']} =====")
+            safe_print(message.get("content", ""))
     return 0
 
 
 if __name__ == "__main__":
     raise SystemExit(main())
-

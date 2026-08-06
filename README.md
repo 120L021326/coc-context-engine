@@ -20,6 +20,7 @@ coc-ai-keeper/
 ├── coc/                          # 可整体移动的运行时根
 │   └── scripts/
 │       ├── runtime_paths.py      # 统一的运行时根解析
+│       ├── console_io.py         # 跨平台安全控制台输出
 │       ├── doctor.py             # 环境自检
 │       ├── dice.py               # CoC 7e 骰子
 │       ├── extract_module.py     # PDF → 带页码标记文本

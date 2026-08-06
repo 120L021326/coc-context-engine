@@ -10,19 +10,20 @@ import subprocess
 import sys
 from pathlib import Path
 
+from console_io import safe_print
 from runtime_paths import get_coc_root
 
 
 def check(condition: bool, ok: str, error: str, errors: list[str]) -> None:
     if condition:
-        print(f"[OK] {ok}")
+        safe_print(f"[OK] {ok}")
     else:
-        print(f"[ERROR] {error}")
+        safe_print(f"[ERROR] {error}")
         errors.append(error)
 
 
 def warn(condition: bool, ok: str, warning: str) -> None:
-    print(f"[OK] {ok}" if condition else f"[WARN] {warning}")
+    safe_print(f"[OK] {ok}" if condition else f"[WARN] {warning}")
 
 
 def main() -> int:
@@ -36,7 +37,7 @@ def main() -> int:
     scripts = root / "scripts"
     errors: list[str] = []
 
-    print(f"CoC root: {root}")
+    safe_print(f"CoC root: {root}")
     check(root.is_dir(), "运行时根存在", f"运行时根不存在: {root}", errors)
     for name in (
         "dice.py",
@@ -44,6 +45,7 @@ def main() -> int:
         "extract_docx_pkg.py",
         "session_state.py",
         "context_frame_preview.py",
+        "console_io.py",
         "runtime_paths.py",
     ):
         check((scripts / name).is_file(), f"scripts/{name}", f"缺少 scripts/{name}", errors)
@@ -81,9 +83,9 @@ def main() -> int:
         check(completed.returncode == 0, "骰子脚本冒烟测试", "骰子脚本执行失败", errors)
 
     if errors:
-        print(f"\n诊断失败：{len(errors)} 个错误。")
+        safe_print(f"\n诊断失败：{len(errors)} 个错误。")
         return 1
-    print("\n诊断通过；WARN 项不会阻止其他功能使用。")
+    safe_print("\n诊断通过；WARN 项不会阻止其他功能使用。")
     return 0
 
 

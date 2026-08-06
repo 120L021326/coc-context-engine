@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import os
 import runpy
+import sys
 from pathlib import Path
 
 
@@ -28,4 +29,8 @@ def find_canonical_script() -> Path:
 
 
 if __name__ == "__main__":
-    runpy.run_path(str(find_canonical_script()), run_name="__main__")
+    canonical_script = find_canonical_script()
+    scripts_dir = str(canonical_script.parent)
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    runpy.run_path(str(canonical_script), run_name="__main__")

@@ -8,6 +8,7 @@ import re
 import sys
 from pathlib import Path
 
+from console_io import safe_print
 from runtime_paths import get_coc_root, validate_component
 
 
@@ -50,7 +51,7 @@ def extract(mod_name: str, coc_root: Path, show_chapters: bool = False) -> int:
     try:
         import fitz
     except ImportError:
-        print(
+        safe_print(
             "错误: 缺少 PyMuPDF。请运行 `python -m pip install -r requirements.txt`。",
             file=sys.stderr,
         )
@@ -58,7 +59,7 @@ def extract(mod_name: str, coc_root: Path, show_chapters: bool = False) -> int:
 
     pdf_path, error = find_pdf(mod_name, coc_root)
     if error:
-        print(f"错误: {error}", file=sys.stderr)
+        safe_print(f"错误: {error}", file=sys.stderr)
         return 1
     assert pdf_path is not None
 
@@ -74,16 +75,16 @@ def extract(mod_name: str, coc_root: Path, show_chapters: bool = False) -> int:
     full_text = "".join(pages)
     output_path.write_text(full_text, encoding="utf-8")
 
-    print(f"已提取: {pdf_path}")
-    print(f"页数: {page_count}")
-    print(f"输出: {output_path} ({output_path.stat().st_size} bytes)")
+    safe_print(f"已提取: {pdf_path}")
+    safe_print(f"页数: {page_count}")
+    safe_print(f"输出: {output_path} ({output_path.stat().st_size} bytes)")
     if show_chapters:
-        print("\n=== 章节边界候选 ===")
+        safe_print("\n=== 章节边界候选 ===")
         candidates = chapter_candidates(full_text)
         if not candidates:
-            print("  （未识别到显式章节标题）")
+            safe_print("  （未识别到显式章节标题）")
         for page, line in candidates:
-            print(f"  p{page}: {line}")
+            safe_print(f"  p{page}: {line}")
     return 0
 
 
@@ -91,9 +92,9 @@ def list_modules(coc_root: Path) -> int:
     module_dir = coc_root / "mod"
     output_dir = coc_root / "build" / "modules"
     if not module_dir.is_dir():
-        print(f"mod/ 目录不存在: {module_dir}")
+        safe_print(f"mod/ 目录不存在: {module_dir}")
         return 0
-    print(f"mod/ 下的模组（{module_dir}）：")
+    safe_print(f"mod/ 下的模组（{module_dir}）：")
     for directory in sorted(
         (path for path in module_dir.iterdir() if path.is_dir()),
         key=lambda path: path.name.casefold(),
@@ -110,7 +111,7 @@ def list_modules(coc_root: Path) -> int:
             else 0
         )
         status = "已提取" if (output_dir / f"{directory.name}.txt").exists() else "未提取"
-        print(f"  - {directory.name} [PDF: {pdf_count} | 图片: {image_count} | {status}]")
+        safe_print(f"  - {directory.name} [PDF: {pdf_count} | 图片: {image_count} | {status}]")
     return 0
 
 

@@ -9,6 +9,7 @@ import zipfile
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
+from console_io import safe_print
 from runtime_paths import get_coc_root, validate_component
 
 
@@ -52,7 +53,7 @@ def collect_docx(input_path: Path, recursive: bool = True) -> list[Path]:
 def extract_package(input_path: Path, output_path: Path, recursive: bool = True) -> int:
     files = collect_docx(input_path, recursive=recursive)
     if not files:
-        print(f"错误: 未找到 DOCX 文件: {input_path}", file=sys.stderr)
+        safe_print(f"错误: 未找到 DOCX 文件: {input_path}", file=sys.stderr)
         return 1
 
     parts: list[str] = []
@@ -62,14 +63,14 @@ def extract_package(input_path: Path, output_path: Path, recursive: bool = True)
         try:
             text = extract_docx(path)
         except ValueError as exc:
-            print(f"错误: {exc}", file=sys.stderr)
+            safe_print(f"错误: {exc}", file=sys.stderr)
             return 2
         parts.extend((f"########## 文件：{relative.as_posix()} ##########", text, ""))
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_text("\n".join(parts), encoding="utf-8")
-    print(f"已提取 {len(files)} 个 DOCX")
-    print(f"输出: {output_path} ({output_path.stat().st_size} bytes)")
+    safe_print(f"已提取 {len(files)} 个 DOCX")
+    safe_print(f"输出: {output_path} ({output_path.stat().st_size} bytes)")
     return 0
 
 

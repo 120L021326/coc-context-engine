@@ -17,6 +17,7 @@ sys.path.insert(0, str(SCRIPTS))
 
 import extract_docx_pkg  # noqa: E402
 import extract_module  # noqa: E402
+import doctor  # noqa: E402
 import runtime_paths  # noqa: E402
 import session_state  # noqa: E402
 
@@ -64,6 +65,24 @@ class ExtractorTests(unittest.TestCase):
             with zipfile.ZipFile(path, "w") as archive:
                 archive.writestr("word/document.xml", document)
             self.assertEqual(extract_docx_pkg.extract_docx(path), "第一段\n第二段")
+
+
+class DoctorTests(unittest.TestCase):
+    def test_output_survives_legacy_windows_encoding(self):
+        buffer = io.BytesIO()
+        console = io.TextIOWrapper(buffer, encoding="cp1252", errors="strict")
+        try:
+            with mock.patch.object(doctor.sys, "stdout", console):
+                errors: list[str] = []
+                doctor.check(True, "运行时根存在", "", errors)
+                doctor.warn(False, "", "未安装可选依赖")
+            console.flush()
+            output = buffer.getvalue().decode("cp1252")
+        finally:
+            console.detach()
+
+        self.assertEqual(errors, [])
+        self.assertIn(r"\u8fd0\u884c\u65f6\u6839\u5b58\u5728", output)
 
 
 class SessionStateTests(unittest.TestCase):

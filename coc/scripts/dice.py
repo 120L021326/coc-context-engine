@@ -15,6 +15,8 @@ import argparse
 import random
 import re
 
+from console_io import safe_print
+
 
 DIFFICULTY_DIVISORS = {"normal": 1, "hard": 2, "extreme": 5}
 DIFFICULTY_LABELS = {"normal": "常规", "hard": "困难", "extreme": "极限"}
@@ -219,7 +221,7 @@ def main() -> int:
     except ValueError as exc:
         parser.error(str(exc))
 
-    print("\n".join(format_results(results, modifier, total)))
+    safe_print("\n".join(format_results(results, modifier, total)))
     if args.target is not None:
         if not _is_plain_percentile(rolls, modifier):
             parser.error("--target 只能用于不带修正的 1d100")
@@ -230,8 +232,8 @@ def main() -> int:
         except ValueError as exc:
             parser.error(str(exc))
         verdict = "通过" if passed else "失败"
-        print(f"成功等级: {level_label}")
-        print(
+        safe_print(f"成功等级: {level_label}")
+        safe_print(
             f"检定: 目标={args.target}，难度={DIFFICULTY_LABELS[args.difficulty]}"
             f"（需≤{threshold}） -> {verdict}"
         )
