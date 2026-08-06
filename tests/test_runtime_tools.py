@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import io
 import os
 import sys
 import tempfile
@@ -66,6 +67,23 @@ class ExtractorTests(unittest.TestCase):
 
 
 class SessionStateTests(unittest.TestCase):
+    def test_console_output_survives_legacy_windows_encoding(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            buffer = io.BytesIO()
+            console = io.TextIOWrapper(buffer, encoding="cp1252", errors="strict")
+            try:
+                with mock.patch.object(session_state.sys, "stdout", console):
+                    session_state.init_live("示例", root)
+                    session_state.archive("示例", root)
+                console.flush()
+                output = buffer.getvalue().decode("cp1252")
+            finally:
+                console.detach()
+
+            self.assertIn("[OK]", output)
+            self.assertIn(r"\u5df2\u521d\u59cb\u5316", output)
+
     def test_repeated_archives_never_overwrite(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

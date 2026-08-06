@@ -39,6 +39,23 @@ def now() -> datetime:
     return datetime.now()
 
 
+def _console_print(
+    *values: object,
+    sep: str = " ",
+    end: str = "\n",
+    file=None,
+) -> None:
+    """Print without crashing when a legacy console cannot encode Unicode."""
+    stream = file if file is not None else sys.stdout
+    message = sep.join(str(value) for value in values) + end
+    try:
+        stream.write(message)
+    except UnicodeEncodeError:
+        encoding = getattr(stream, "encoding", None) or "ascii"
+        escaped = message.encode(encoding, errors="backslashreplace").decode(encoding)
+        stream.write(escaped)
+
+
 def format_time(value: datetime) -> str:
     return value.strftime("%Y-%m-%d %H:%M")
 
@@ -97,7 +114,7 @@ def init_live(
     live_path.write_text(content, encoding="utf-8")
     init_context_state(module, scene, root)
     if announce:
-        print(f"[OK] 已初始化 {live_path}")
+        _console_print(f"[OK] 已初始化 {live_path}")
     return live_path
 
 
@@ -138,9 +155,9 @@ def archive(module: str, root: Path, at: datetime | None = None) -> Path:
         with context_destination.open("x", encoding="utf-8") as stream:
             stream.write(context_path.read_text(encoding="utf-8"))
 
-    print(f"[OK] 已归档 -> {destination}")
+    _console_print(f"[OK] 已归档 -> {destination}")
     init_live(module, root, at=archive_time, announce=False)
-    print("[OK] live.md 已重置（新会话继续使用）")
+    _console_print("[OK] live.md 已重置（新会话继续使用）")
     return destination
 
 
@@ -156,22 +173,22 @@ def status(root: Path) -> str:
         context = json.loads(context_path.read_text(encoding="utf-8"))
         output += "\n\n=== context_state.json ===\n\n"
         output += json.dumps(context, ensure_ascii=False, indent=2, sort_keys=True)
-    print(output)
+    _console_print(output)
     return output
 
 
 def reset(root: Path) -> Path:
     path = init_live("", root, announce=False)
-    print("live.md 已重置（角色卡未动）。")
+    _console_print("live.md 已重置（角色卡未动）。")
     return path
 
 
 def list_saves(root: Path) -> list[Path]:
     saves_dir, _ = state_paths(root)
     if not saves_dir.is_dir():
-        print(f"saves/ 不存在: {saves_dir}")
+        _console_print(f"saves/ 不存在: {saves_dir}")
         return []
-    print(f"saves/ 内容（{saves_dir}）：")
+    _console_print(f"saves/ 内容（{saves_dir}）：")
     files = sorted(
         (path for path in saves_dir.rglob("*") if path.is_file()),
         key=lambda path: str(path.relative_to(saves_dir)).casefold(),
@@ -179,7 +196,7 @@ def list_saves(root: Path) -> list[Path]:
     for path in files:
         relative = path.relative_to(saves_dir)
         modified = datetime.fromtimestamp(path.stat().st_mtime).strftime("%m-%d %H:%M")
-        print(f"  - {relative}  ({modified})")
+        _console_print(f"  - {relative}  ({modified})")
     return files
 
 
@@ -216,7 +233,7 @@ def main() -> int:
         elif args.command == "reset":
             reset(root)
     except (FileNotFoundError, ValueError) as exc:
-        print(f"错误: {exc}", file=sys.stderr)
+        _console_print(f"错误: {exc}", file=sys.stderr)
         return 1
     return 0
 
