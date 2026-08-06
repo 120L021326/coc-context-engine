@@ -132,13 +132,16 @@ class ContextFrameTests(ContextFrameFixture):
         self.assertIn("禁止再用 `skill_view`、`read_file`", skill)
         self.assertIn("调用 `coc_context_set_route`", skill)
         self.assertIn("未启用 `coc_frame`（fallback）", skill)
-        self.assertIn("未选择模组或场景（bootstrap）", skill)
+        self.assertIn("idle / bootstrap / 准备大厅", skill)
         self.assertIn("不得手工修改 `context_state.json` 或 `live.md`", skill)
         self.assertIn("`coc_context_list_modules`", skill)
-        self.assertIn("coc_context_start_session", skill)
+        self.assertIn("coc_context_prepare_session", skill)
+        self.assertIn("coc_context_begin_session", skill)
+        self.assertIn("coc_context_save_session", skill)
         self.assertIn("## manifest.json 规范", import_skill)
         self.assertIn("禁止再用 `skill_view`、`read_file`", soul)
-        self.assertIn("场景切换走 `coc_context_transition_scene`", soul)
+        self.assertIn("`coc_context_transition_scene`", soul)
+        self.assertIn("`coc_context_save_session`", soul)
 
     def test_example_manifest_points_to_existing_entry_scene(self):
         example = REPO_ROOT / "examples" / "雾港来信"
@@ -370,6 +373,19 @@ class ContextFrameTests(ContextFrameFixture):
         self.assertFalse(second["ok"])
         self.assertIn("拒绝覆盖", second["error"])
 
+    def test_one_step_start_requires_at_least_one_character(self):
+        (self.coc_root / "saves" / "context_state.json").unlink()
+        (self.coc_root / "saves" / "live.md").unlink()
+        result = json.loads(
+            self.engine.handle_tool_call(
+                "coc_context_start_session",
+                {"module": "测试模组", "active_players": []},
+            )
+        )
+        self.assertFalse(result["ok"])
+        self.assertIn("至少需要一个调查员", result["error"])
+        self.assertFalse((self.coc_root / "saves" / "context_state.json").exists())
+
     def test_invalid_manifest_is_not_startable(self):
         invalid = self.coc_root / "build" / "guides" / "Invalid"
         invalid.mkdir()
@@ -398,8 +414,271 @@ class ContextFrameTests(ContextFrameFixture):
 
     def test_bootstrap_tools_are_registered(self):
         names = {schema["name"] for schema in self.engine.get_tool_schemas()}
-        self.assertIn("coc_context_list_modules", names)
-        self.assertIn("coc_context_start_session", names)
+        expected = {
+            "coc_context_list_modules",
+            "coc_context_list_characters",
+            "coc_context_list_saves",
+            "coc_context_prepare_session",
+            "coc_context_begin_session",
+            "coc_context_start_session",
+            "coc_context_save_session",
+            "coc_context_resume_session",
+            "coc_context_close_session",
+        }
+        self.assertTrue(expected.issubset(names))
+
+    def test_character_catalog_returns_metadata_without_sheet_content(self):
+        legacy = self.coc_root / "saves" / "characters" / "旧角色.md"
+        legacy.write_text("CHARACTER-SECRET-CONTENT", encoding="utf-8")
+        result = json.loads(
+            self.engine.handle_tool_call("coc_context_list_characters", {})
+        )
+        self.assertTrue(result["ok"])
+        characters = {
+            item["id"]: item for item in result["result"]["characters"]
+        }
+        self.assertEqual(characters["林雁"]["format"], "split")
+        self.assertEqual(characters["旧角色"]["format"], "legacy_markdown")
+        self.assertNotIn("CHARACTER-SECRET-CONTENT", json.dumps(result))
+
+    def test_incomplete_split_character_is_reported_but_not_selectable(self):
+        incomplete = self.coc_root / "saves" / "characters" / "残缺角色"
+        incomplete.mkdir()
+        (incomplete / "state.json").write_text("{}", encoding="utf-8")
+        catalog = self.store.list_characters()
+        self.assertEqual(catalog["unavailable"][0]["id"], "残缺角色")
+        self.store.close_session(confirm=True)
+        result = json.loads(
+            self.engine.handle_tool_call(
+                "coc_context_prepare_session",
+                {"active_players": ["残缺角色"]},
+            )
+        )
+        self.assertFalse(result["ok"])
+        self.assertIn("角色卡不存在", result["error"])
+
+    def test_prepare_module_first_does_not_load_story(self):
+        (self.coc_root / "saves" / "context_state.json").unlink()
+        (self.coc_root / "saves" / "live.md").unlink()
+        result = json.loads(
+            self.engine.handle_tool_call(
+                "coc_context_prepare_session", {"module": "测试模组"}
+            )
+        )
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["result"]["status"], "preparing")
+        self.assertEqual(result["result"]["missing"], ["characters"])
+
+        selected = self.select("我先选择角色")
+        joined = "\n".join(str(message.get("content", "")) for message in selected)
+        self.assertIn("lifecycle=\"preparing\"", joined)
+        self.assertNotIn("MODULE-CANONICAL-TRUTH", joined)
+        self.assertNotIn("OLD-SCENE-UNIQUE", joined)
+
+    def test_prepare_character_creation_before_module_loads_only_creation_rules(self):
+        (self.coc_root / "saves" / "context_state.json").unlink()
+        (self.coc_root / "saves" / "live.md").unlink()
+        result = json.loads(
+            self.engine.handle_tool_call(
+                "coc_context_prepare_session",
+                {
+                    "character_creation": True,
+                    "character_draft": {"name": "草稿调查员"},
+                },
+                messages=[{"role": "user", "content": "我要先创建角色"}],
+            )
+        )
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["result"]["status"], "character_creation")
+        selected = self.select("职业选什么？")
+        joined = "\n".join(str(message.get("content", "")) for message in selected)
+        self.assertIn("CREATION-RULE", joined)
+        self.assertIn("SKILL-RULE", joined)
+        self.assertIn("草稿调查员", joined)
+        self.assertNotIn("MODULE-CANONICAL-TRUTH", joined)
+
+    def test_prepare_then_begin_supports_either_selection_order(self):
+        (self.coc_root / "saves" / "context_state.json").unlink()
+        (self.coc_root / "saves" / "live.md").unlink()
+        self.engine.on_session_start("chat-preparation")
+        first = json.loads(
+            self.engine.handle_tool_call(
+                "coc_context_prepare_session",
+                {"active_players": ["林雁"]},
+                messages=[{"role": "user", "content": "使用林雁"}],
+            )
+        )
+        self.assertEqual(first["result"]["missing"], ["module"])
+        second = json.loads(
+            self.engine.handle_tool_call(
+                "coc_context_prepare_session",
+                {"module": "测试模组", "character_creation": False},
+                messages=[
+                    {"role": "user", "content": "使用林雁"},
+                    {"role": "assistant", "content": "已选择"},
+                    {"role": "user", "content": "选择测试模组"},
+                ],
+            )
+        )
+        self.assertEqual(second["result"]["status"], "ready")
+        begun = json.loads(
+            self.engine.handle_tool_call(
+                "coc_context_begin_session",
+                {},
+                messages=[
+                    {"role": "user", "content": "使用林雁"},
+                    {"role": "assistant", "content": "已选择"},
+                    {"role": "user", "content": "开始游戏"},
+                ],
+            )
+        )
+        self.assertTrue(begun["ok"])
+        self.assertEqual(begun["state"]["module"], "测试模组")
+        self.assertEqual(begun["state"]["active_players"], ["林雁"])
+        self.assertEqual(begun["state"]["dialogue_floor_turn"], 2)
+        self.assertEqual(begun["state"]["dialogue_session_id"], "chat-preparation")
+        self.assertFalse((self.coc_root / "saves" / "preparation_state.json").exists())
+
+    def test_named_save_close_list_and_resume_round_trip(self):
+        self.engine.on_session_start("chat-active")
+        conversation = [{"role": "user", "content": "先在这里暂停"}]
+        self.store.commit(
+            known_clues_add=["持久线索"],
+            scene_summary="暂停前已提交",
+            last_committed_turn=1,
+        )
+        saved = json.loads(
+            self.engine.handle_tool_call(
+                "coc_context_save_session",
+                {"label": "第一夜", "close": True},
+                messages=conversation,
+            )
+        )
+        self.assertTrue(saved["ok"])
+        self.assertTrue(saved["result"]["closed"])
+        save_id = saved["result"]["id"]
+        self.assertFalse((self.coc_root / "saves" / "context_state.json").exists())
+        self.assertFalse((self.coc_root / "saves" / "live.md").exists())
+
+        catalog = json.loads(
+            self.engine.handle_tool_call("coc_context_list_saves", {})
+        )
+        self.assertEqual(catalog["result"]["ready"][0]["id"], save_id)
+        serialized = json.dumps(catalog, ensure_ascii=False)
+        self.assertNotIn("OLD-SCENE-UNIQUE", serialized)
+        self.assertNotIn("持久线索", serialized)
+        self.assertNotIn("scene", catalog["result"]["ready"][0])
+
+        resumed = json.loads(
+            self.engine.handle_tool_call(
+                "coc_context_resume_session",
+                {"save_id": save_id},
+                messages=[{"role": "user", "content": "从第一夜继续"}],
+            )
+        )
+        self.assertTrue(resumed["ok"])
+        self.assertIn("持久线索", resumed["state"]["known_clues"])
+        self.assertEqual(resumed["state"]["dialogue_floor_turn"], 1)
+        self.assertEqual(resumed["state"]["last_committed_turn"], 1)
+        self.assertEqual(resumed["state"]["dialogue_session_id"], "chat-active")
+
+    def test_repeated_structured_saves_never_overwrite(self):
+        first = self.store.save_session(label="检查点", close=False)
+        second = self.store.save_session(label="检查点", close=False)
+        self.assertNotEqual(first["id"], second["id"])
+        self.assertTrue((self.coc_root / "saves" / "sessions" / first["id"]).is_dir())
+        self.assertTrue((self.coc_root / "saves" / "sessions" / second["id"]).is_dir())
+
+    def test_legacy_archive_is_listed_and_restored(self):
+        legacy_base = self.coc_root / "saves" / "测试模组-2026-08-06"
+        (legacy_base.with_suffix(".context.json")).write_text(
+            (self.coc_root / "saves" / "context_state.json").read_text(
+                encoding="utf-8"
+            ),
+            encoding="utf-8",
+        )
+        legacy_base.with_suffix(".md").write_text(
+            (self.coc_root / "saves" / "live.md").read_text(encoding="utf-8"),
+            encoding="utf-8",
+        )
+        catalog = self.store.list_saves()
+        legacy = next(
+            item for item in catalog["ready"] if item["format"] == "legacy_archive"
+        )
+        self.store.close_session(confirm=True)
+        restored = self.store.resume_session(legacy["id"])
+        self.assertEqual(restored.module, "测试模组")
+        self.assertEqual(restored.scene, "01-旧场景.md")
+
+    def test_save_rejects_uncommitted_dialogue(self):
+        self.select("发生了尚未提交的新事实")
+        result = json.loads(
+            self.engine.handle_tool_call(
+                "coc_context_save_session", {"label": "不应成功"}
+            )
+        )
+        self.assertFalse(result["ok"])
+        self.assertIn("coc_context_commit", result["error"])
+
+    def test_resume_refuses_to_overwrite_active_session(self):
+        self.store.commit(last_committed_turn=0)
+        metadata = self.store.save_session(label="检查点", close=False)
+        result = json.loads(
+            self.engine.handle_tool_call(
+                "coc_context_resume_session", {"save_id": metadata["id"]}
+            )
+        )
+        self.assertFalse(result["ok"])
+        self.assertIn("拒绝覆盖", result["error"])
+
+    def test_close_requires_explicit_confirmation(self):
+        rejected = json.loads(
+            self.engine.handle_tool_call(
+                "coc_context_close_session", {"confirm": False}
+            )
+        )
+        self.assertFalse(rejected["ok"])
+        closed = json.loads(
+            self.engine.handle_tool_call(
+                "coc_context_close_session", {"confirm": True}
+            )
+        )
+        self.assertTrue(closed["ok"])
+        self.assertEqual(closed["result"]["lifecycle"], "idle")
+
+    def test_active_only_tools_fail_closed_after_session_is_closed(self):
+        self.store.close_session(confirm=True)
+        for tool_name, arguments in (
+            ("coc_context_commit", {"known_clues_add": ["不应写入"]}),
+            ("coc_context_set_route", {"phase": "combat"}),
+        ):
+            result = json.loads(self.engine.handle_tool_call(tool_name, arguments))
+            self.assertFalse(result["ok"])
+            self.assertIn("active", result["error"])
+        self.assertFalse((self.coc_root / "saves" / "context_state.json").exists())
+        self.assertFalse((self.coc_root / "saves" / "live.md").exists())
+
+    def test_new_hermes_chat_resets_only_dialogue_cursors(self):
+        state = self.store.load()
+        state.dialogue_session_id = "old-chat"
+        state.dialogue_floor_turn = 4
+        state.last_committed_turn = 7
+        state.commit_tracking_started = True
+        self.store.save(state)
+        self.engine.on_session_start("new-chat")
+        rebound = self.store.load()
+        self.assertEqual(rebound.dialogue_session_id, "new-chat")
+        self.assertEqual(rebound.dialogue_floor_turn, 0)
+        self.assertEqual(rebound.last_committed_turn, 0)
+        self.assertIn("旧钥匙", rebound.known_clues)
+
+        self.select("新对话第一轮")
+        committed = json.loads(
+            self.engine.handle_tool_call(
+                "coc_context_commit", {"known_clues_add": ["新对话线索"]}
+            )
+        )
+        self.assertEqual(committed["state"]["last_committed_turn"], 1)
 
     def test_hermes_register_entrypoint_registers_engine(self):
         class Collector:
@@ -498,11 +777,9 @@ class ContextFrameTests(ContextFrameFixture):
             )
 
     def test_character_route_rejects_path_traversal(self):
-        self.store.set_route(active_players=["../outside"])
-        selected = self.select("继续")
-        joined = "\n".join(str(message.get("content", "")) for message in selected)
-        self.assertIn("coc-context-error", joined)
-        self.assertIn("角色名", joined)
+        with self.assertRaises(ValueError) as caught:
+            self.store.set_route(active_players=["../outside"])
+        self.assertIn("调查员名", str(caught.exception))
 
 
 if __name__ == "__main__":

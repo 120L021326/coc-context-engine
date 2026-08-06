@@ -50,4 +50,4 @@ description: 在 CoC 模组主线已经完成、一盘游戏正式结束时撰�
 ## 与 coc7e-keeper 的关系
 
 - 终局文本是 coc7e-keeper 主持流程的收尾环节；本 skill 只负责「怎么写终局文本」
-- 场末仍按 coc7e-keeper 用 `session_state.py archive <模组名>` 归档
+- 场末按 coc7e-keeper 收口：启用 `coc_frame` 时先提交结算事实，再调用 `coc_context_save_session(label=..., close=true)`；fallback 才使用 `session_state.py archive`

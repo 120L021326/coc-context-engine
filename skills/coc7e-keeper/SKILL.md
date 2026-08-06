@@ -24,20 +24,21 @@ description: 担任《克苏鲁的呼唤》第七版 AI 守秘人，主持叙事
 
 ## 加载顺序（工作流）
 
-### 未选择模组或场景（bootstrap）
+### idle / bootstrap / 准备大厅
 
 当 `<coc-context-error>` 明确报告缺少有效 `module` / `scene` 时，这是初始化阶段，不是正常主持阶段：
 
-1. 停止剧情叙事，不凭记忆临时编一个模组，也不加载全部规则或全部模组正文。
-2. 调用 `coc_context_list_modules`。只向玩家展示 `result.ready` 的 `title` / `player_summary`；不得自行扫描或读取 `00-总览.md` 来制作目录。
-3. 若玩家未指定模组，让玩家从非剧透候选中选择。`needs_import` 表示只有原始包/提取文本，先使用 `coc-module-import`；`unavailable` 表示 guide 或 manifest 无效，先修复，均不得直接开跑。
-4. 玩家选择后调用 `coc_context_start_session(module=..., active_players=[...])`。起始场景由 `manifest.json` 决定，不传入或猜测场景路径。
-5. 开局工具拒绝覆盖活动跑团；遇到此错误先让用户归档/结束当前局，不得绕过保护。
-6. 初始化完成后的下一次模型调用等待 `coc_frame` 装入 canonical / route / volatile；不要手工加载场景和规则。若两个 bootstrap 工具不存在，报告插件版本不完整，不得假装已初始化。
+1. 停止剧情叙事，不凭记忆编模组，不扫描 `saves/`、角色目录、总览或场景。
+2. 按玩家问题调用目录工具：模组用 `coc_context_list_modules`，已有角色用 `coc_context_list_characters`，存档用 `coc_context_list_saves`。只展示工具返回的安全元数据。
+3. 模组和已有角色可按任意顺序选择；每次选择调用 `coc_context_prepare_session(module=...)` 或 `coc_context_prepare_session(active_players=[...])`。准备态不得加载 `00-总览.md` 或入口场景。
+4. 玩家要先建卡时，调用 `coc_context_prepare_session(character_creation=true, character_draft=...)`；后续每轮把已确认建卡字段合并提交到 `character_draft`。永久角色卡写入后，再提交 `active_players=[角色名]`、`character_creation=false`、`clear_character_draft=true`。
+5. 仅当准备结果 `status=ready` 且玩家明确说开始，调用 `coc_context_begin_session`。入口场景只能来自 manifest。`coc_context_start_session` 仅作为“模组、角色和开始意图在同一请求中已明确”的兼容快捷入口。
+6. 玩家指定存档时调用 `coc_context_resume_session(save_id=...)`；已有活动局时先让玩家保存并关闭或明确放弃，不得绕过覆盖保护。
+7. 若这些 lifecycle 工具不存在，报告插件版本不完整，不得用文件复制假装完成准备、开局或恢复。
 
 ### 已启用 `coc_frame`（优先）
 
-1. `<coc-context-frame>` 中每个 `===== SOURCE: ... =====` 都表示该文件已由 Context Engine 完整装入；**禁止再用 `skill_view`、`read_file`、搜索或终端重复读取同一路径**。
+1. `<coc-context-frame>` 中每个 `===== SOURCE: ... =====` 都表示该文件已由 Context Engine 完整装入；**禁止再用 `skill_view`、`read_file`、搜索或终端重复读取同一路径**。`lifecycle="preparing"` 的三帧只允许准备/建卡，不得叙事。
 2. 不手工重读 `live.md`、`context_state.json`、`00-总览.md`、当前场景、当前角色或已装入规则；直接依据 canonical / route / volatile 三帧主持。
 3. 缺少某套规则时，调用 `coc_context_set_route` 设置 `phase` 或加入对应 `rule_bundles`；让下一次模型调用由 Context Engine 统一装入，不自行读取 reference 文件。
 4. `coc-context-error` 按原因处理：缺少模组/场景时走 bootstrap；缺少或超预算的权威源时停止主持并报告/修复，不得以整册重读绕过；只有所需来源确实未列入任何 `SOURCE`，或为回应玩家质疑而核对 guide 之外的原文时，才允许定点读取。
@@ -92,6 +93,8 @@ description: 担任《克苏鲁的呼唤》第七版 AI 守秘人，主持叙事
 - 探索进入战斗/理智/追逐等阶段：调用 `coc_context_set_route`，让下一次模型调用装入完整对应规则。
 - 场景切换：先提交旧场景事实，再调用 `coc_context_transition_scene`；不得先手工改指针后继续叙事。
 - 不确定当前路由时：调用 `coc_context_status`。
+- 暂停：先提交本轮全部事实，再调用 `coc_context_save_session(label=..., close=true)`；工具因未提交轮次拒绝时先补 `coc_context_commit`，不得强行关闭。
+- 查询/恢复：使用 `coc_context_list_saves` / `coc_context_resume_session`。只有玩家明确放弃未存档进度时才调用 `coc_context_close_session(confirm=true)`。
 - 只有已提交事实的旧对话才允许退出请求上下文；场景、规则、角色设定等权威文件不得摘要代替。
 - 不得手工修改 `context_state.json` 或 `live.md`；否则会绕过原子提交、对话游标和场景切换边界。调查员永久角色卡仍需写回角色文件，同时把本轮动态数值放进 `coc_context_commit.character_states`，供当前上下文立即使用。
 
@@ -107,13 +110,15 @@ fallback 文件分工（未启用 `coc_frame` 时）：
 | 文件 | 内容 | 更新方式 |
 |---|---|---|
 | `coc/saves/context_state.json` | 场景/阶段/活动角色/规则包/线索/动态状态 | 由 `coc_context_*` 工具原子更新 |
+| `coc/saves/preparation_state.json` | 未开局的模组/角色选择和建卡草稿 | `coc_context_prepare_session` |
+| `coc/saves/sessions/<save-id>/` | manifest、活动状态和 live 命名快照 | `save_session` / `resume_session` |
 
 纪律：
 - 启用 `coc_frame`：状态、线索和场景变化只走 `coc_context_*`；禁止手改 `context_state.json` / `live.md`。
 - 未启用 `coc_frame`：用 **patch 局部更新**，不整文件重写；`coc/saves/live.md` 保持精简（一屏内）。
 - 检定改变 HP/SAN/MP/Luck → 当场写回永久角色卡；启用引擎时同时 `coc_context_commit(character_states=...)`，fallback 时同步 live.md 调查员表。
 - 场景切换 → 启用引擎时调用 `coc_context_transition_scene`；fallback 时 patch live.md 场景指针 + 简史一行。
-- 场末：`python "coc/scripts/session_state.py" archive <模组名>`（自动存为 `coc/saves/<模组名>-<日期>.md` 并重置 live.md）。
+- 暂停/场末：启用引擎时用 `coc_context_save_session`；仅 fallback 用 `python "coc/scripts/session_state.py" archive <模组名>`。
 - 仅 fallback 开场用 `python "coc/scripts/session_state.py" status` 查看 `live.md`；启用引擎时用帧内状态或 `coc_context_status`。
 - **守秘人未揭示清单**是选项剧透的检查依据：启用引擎时对照 volatile 中的 ROUTING STATE，fallback 时对照 live.md。
 
@@ -142,15 +147,13 @@ python "coc/scripts/dice.py" --roll "1d6+1d4"     # 伤害骰
 - 玩家可控制 1 名或多名调查员；建议 2 名以防暴毙。
 - 玩家做出行动声明后，判断是否需要检定、难度等级与适用技能/属性。
 - 检定失败给戏剧性但可延续的结果（参考"失败的检定与突然终结"），不随意杀死调查员。
-- 每场结束保存：调查员状态、剧情进度、关键线索、NPC关系 → `coc/saves/<模组名>-<日期>.md`（场末用 `session_state.py archive`；游戏中即时更新见「状态同步」节）。
+- 每场结束保存调查员状态、剧情进度、关键线索和 NPC 关系；启用引擎时先提交再调用命名存档工具，fallback 才写日期归档。
 
 ## 角色库（永久存档，重要）
 
 - **角色卡永久存放**：`coc/saves/characters/<角色名>.md`，每个调查员一个文件。属性/技能/SAN/HP/装备/创伤/恐惧症全部记录，跨模组、跨会话永久有效。
-- **新开对话/续玩流程**：bootstrap 时先检查 `coc/saves/characters/` 的角色名称：
-  - 有角色文件 → 只列名称让玩家选择；启用引擎时用 `coc_context_set_route(active_players=[...])`，让下一次调用装入所选角色，不手工重读已装入角色卡。fallback 时才直接读取所选角色卡。
-  - 无角色文件 → 走正常建卡流程。
-- **每场结束更新**：把角色卡状态写回 `coc/saves/characters/`；场末用 `session_state.py archive` 把 `coc/saves/live.md` 归档为 `coc/saves/<模组名>-<日期>.md`。
+- **新开对话/续玩流程**：启用引擎时只调用 `coc_context_list_characters` 列名称，不扫描目录；选中后用 `coc_context_prepare_session(active_players=[...])`。活动局已经存在时可直接继续；指定存档时走 `list_saves` / `resume_session`。fallback 才直接读取角色目录和所选角色卡。
+- **每场结束更新**：把角色卡状态写回 `coc/saves/characters/`；启用引擎时创建命名存档，fallback 才调用旧归档脚本。
 - **游戏中即时更新**：属性/状态一变化就写回永久角色卡；启用引擎时同时提交 `character_states`，场景切换调用 `coc_context_transition_scene`。只有 fallback 才直接 patch live.md，**不要攒到场末**。
 - **角色死亡**：在角色卡状态行标注"死亡"及死因，不删除文件（战役结局可回顾）。
 - **幕间成长**：模组间隙按 01-核心检定.md 的幕间成长规则更新角色文件。

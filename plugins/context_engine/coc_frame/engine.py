@@ -137,7 +137,10 @@ class CocFrameEngine(ContextEngine):
         budget_tokens: int = 0,
     ) -> list[dict[str, Any]]:
         try:
-            assembled = self._assembler().assemble(
+            assembler = self._assembler()
+            if self._session_id:
+                assembler.store.bind_dialogue_session(self._session_id)
+            assembled = assembler.assemble(
                 request_messages,
                 conversation_messages=conversation_messages,
                 incoming_message=incoming_message,
@@ -210,6 +213,12 @@ class CocFrameEngine(ContextEngine):
 
     def on_session_start(self, session_id: str, **kwargs: Any) -> None:
         self._session_id = session_id
+        try:
+            self._assembler().store.bind_dialogue_session(session_id)
+        except Exception:
+            # Root and runtime files may not be available until Hermes switches
+            # into the session workspace; select_context() retries lazily.
+            pass
 
     def on_session_reset(self) -> None:
         try:
@@ -248,8 +257,18 @@ class CocFrameEngine(ContextEngine):
                 "parameters": {"type": "object", "properties": {}},
             },
             {
-                "name": "coc_context_start_session",
-                "description": "玩家选定模组后，按 manifest 的起始场景原子开局；已有活动跑团时拒绝覆盖。",
+                "name": "coc_context_list_characters",
+                "description": "只列出永久角色库中的调查员名称和存储格式，不读取或返回完整角色卡。",
+                "parameters": {"type": "object", "properties": {}},
+            },
+            {
+                "name": "coc_context_list_saves",
+                "description": "列出可恢复的命名存档元数据，不返回场景正文、线索或秘密。",
+                "parameters": {"type": "object", "properties": {}},
+            },
+            {
+                "name": "coc_context_prepare_session",
+                "description": "增量记录模组、已有角色或建卡草稿；停留在准备大厅，不加载剧情。",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -258,14 +277,66 @@ class CocFrameEngine(ContextEngine):
                             "type": "array",
                             "items": {"type": "string"},
                         },
+                        "character_creation": {"type": "boolean"},
+                        "character_draft": {"type": "object"},
+                        "clear_character_draft": {"type": "boolean"},
                     },
-                    "required": ["module"],
+                },
+            },
+            {
+                "name": "coc_context_begin_session",
+                "description": "玩家明确开始且准备大厅已有模组和角色后，按 manifest 入口原子开局。",
+                "parameters": {"type": "object", "properties": {}},
+            },
+            {
+                "name": "coc_context_start_session",
+                "description": "兼容的一步式开局；模组和角色均已确定时按 manifest 入口原子开始。",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "module": {"type": "string"},
+                        "active_players": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "minItems": 1,
+                        },
+                    },
+                    "required": ["module", "active_players"],
                 },
             },
             {
                 "name": "coc_context_status",
-                "description": "查看 CoC 当前模组、场景、阶段、规则包和已提交状态。",
+                "description": "查看 idle/preparing/active 生命周期、准备选择和当前活动状态。",
                 "parameters": {"type": "object", "properties": {}},
+            },
+            {
+                "name": "coc_context_save_session",
+                "description": "把已提交的活动局保存为不可变命名快照；close=true 时保存后返回 idle。",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "label": {"type": "string"},
+                        "close": {"type": "boolean"},
+                    },
+                },
+            },
+            {
+                "name": "coc_context_resume_session",
+                "description": "从存档 ID 原子恢复活动局；已有活动局时拒绝覆盖。",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"save_id": {"type": "string"}},
+                    "required": ["save_id"],
+                },
+            },
+            {
+                "name": "coc_context_close_session",
+                "description": "不创建存档地清除活动局和准备大厅；为防误操作必须 confirm=true。",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"confirm": {"type": "boolean"}},
+                    "required": ["confirm"],
+                },
             },
             {
                 "name": "coc_context_set_route",
@@ -332,12 +403,54 @@ class CocFrameEngine(ContextEngine):
             if name == "coc_context_list_modules":
                 result: Any = store.list_modules()
                 response_key = "result"
+            elif name == "coc_context_list_characters":
+                result = store.list_characters()
+                response_key = "result"
+            elif name == "coc_context_list_saves":
+                result = store.list_saves()
+                response_key = "result"
+            elif name == "coc_context_prepare_session":
+                prepare_args = dict(args)
+                prepare_args.setdefault(
+                    "last_committed_turn", self._tool_observed_turn(kwargs)
+                )
+                prepare_args.setdefault("dialogue_session_id", self._session_id)
+                result = store.prepare_session(**prepare_args)
+                response_key = "result"
+            elif name == "coc_context_begin_session":
+                result = store.begin_session(
+                    dialogue_floor_turn=self._tool_observed_turn(kwargs),
+                    dialogue_session_id=self._session_id,
+                ).to_dict()
             elif name == "coc_context_start_session":
                 start_args = dict(args)
                 start_args["dialogue_floor_turn"] = self._tool_observed_turn(kwargs)
+                start_args["dialogue_session_id"] = self._session_id
                 result = store.start_session(**start_args).to_dict()
             elif name == "coc_context_status":
-                result = store.load().to_dict()
+                result = store.lifecycle_status()
+                response_key = "result"
+            elif name == "coc_context_save_session":
+                active = store.load_active()
+                if active is None:
+                    raise ValueError("当前没有可保存的活动跑团。")
+                observed = self._tool_observed_turn(kwargs)
+                if observed > active.last_committed_turn:
+                    raise ValueError(
+                        "当前对话仍有未提交轮次；先调用 coc_context_commit "
+                        f"提交到 T{observed}，再创建存档。"
+                    )
+                result = store.save_session(**args)
+                response_key = "result"
+            elif name == "coc_context_resume_session":
+                result = store.resume_session(
+                    args.get("save_id", ""),
+                    dialogue_floor_turn=self._tool_observed_turn(kwargs),
+                    dialogue_session_id=self._session_id,
+                ).to_dict()
+            elif name == "coc_context_close_session":
+                result = store.close_session(**args)
+                response_key = "result"
             elif name == "coc_context_set_route":
                 result = store.set_route(**args).to_dict()
             elif name == "coc_context_commit":

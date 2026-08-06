@@ -75,8 +75,10 @@ coc/
 ├── saves/
 │   ├── live.md                         # 当前会话的精简状态
 │   ├── context_state.json               # 上下文路由与动态事实权威状态
+│   ├── preparation_state.json           # 未开局的模组/角色/建卡准备状态
 │   ├── characters/<角色名>.md          # 跨会话角色卡
-│   └── <模组名>-<日期>.md              # 场末归档
+│   ├── sessions/<存档ID>/               # manifest + state + live 命名存档
+│   └── <模组名>-<日期>.md              # 旧版 fallback 归档
 └── references/adventures/索引.md       # 用户自己的模组索引
 ```
 
@@ -102,7 +104,17 @@ python coc/scripts/extract_docx_pkg.py --input "某个目录或文件.docx" --ou
 
 ## 开始和保存游戏
 
-启用 `coc_frame` 后，Agent 使用 `coc_context_list_modules` 展示非剧透目录，并在玩家选择后调用 `coc_context_start_session`；起始场景来自 guide 的 `manifest.json`，无需玩家或 Agent 提供路径。以下命令仍保留为手工管理/兼容入口：
+启用 `coc_frame` 后，Agent 可分别列出模组、永久角色和存档；模组与角色按任意顺序写入准备大厅，玩家明确开始后才根据 manifest 入口加载剧情。暂停时先提交事实，再创建命名存档并关闭活动局；新对话按存档 ID 原子恢复。`coc_context_start_session` 保留为模组、角色和开始意图均已明确时的一步式兼容入口。
+
+主要生命周期工具：
+
+```text
+coc_context_list_modules / list_characters / list_saves
+coc_context_prepare_session → coc_context_begin_session
+coc_context_save_session(close=true) → coc_context_resume_session
+```
+
+以下命令只作为手工管理或未启用 Context Engine 时的兼容入口：
 
 ```bash
 python coc/scripts/session_state.py init "模组名" --scene "01-开场.md"
@@ -111,7 +123,7 @@ python coc/scripts/dice.py --roll "1d100" --target 55 --difficulty hard
 python coc/scripts/session_state.py archive "模组名"
 ```
 
-`archive` 使用独占创建，连续归档不会覆盖已有文件。
+旧 `archive` 使用独占创建，连续归档不会覆盖已有文件，但启用 `coc_frame` 时应使用结构化 lifecycle 工具。
 
 ## Hermes 上下文工程
 
@@ -133,7 +145,7 @@ python coc/scripts/context_frame_preview.py --incoming "我检查房门" --summa
 
 只有已经通过 `coc_context_commit` 提交为持久状态的旧对话允许被摘录或移出请求。未提交对话放不进预算时会明确报错；规则、剧情总览、当前场景、角色设定和状态文件都不会被截断。场景切换由 `coc_context_transition_scene` 原子更新 JSON 与 `live.md`，把旧场景摘要保存到 `scene_history`，并用 `dialogue_floor_turn` 建立硬边界，使旧场景逐字对话也不再进入新场景请求。
 
-未选择模组时，引擎封闭失败并保留玩家输入。`coc_context_list_modules` 只返回 manifest 的非剧透标题/简介；`coc_context_start_session` 验证总览和入口场景、拒绝覆盖活动局，并原子创建状态文件。Bootstrap 工具定义保持稳定；开局前的本轮工具结果附在封闭错误边界末端，使 Agent 能展示目录而不重复调用，开局后的工具结果只进入末端 Volatile，不破坏稳定前缀。
+idle 时引擎封闭失败并保留玩家输入和本轮工具轨迹。准备大厅只装入 Keeper 协议、已选角色和必要建卡规则，绝不装入模组总览或场景。正式开局、恢复和场景切换均原子更新活动状态；跨 Hermes 新对话时只重置对话轮次游标，已提交的剧情事实保持不变。
 
 配置样例同时关闭 Hermes 的独立 gateway transcript hygiene；这不影响 `coc_frame` 每次请求执行，但可以避免另一个压缩器绕过本项目的提交边界改写累计对话。
 
@@ -147,7 +159,8 @@ python coc/scripts/context_frame_preview.py --incoming "我检查房门" --summa
 - 会话初始化与同秒多次归档防覆盖；
 - canonical 骰子与 Skill 兼容入口。
 - 三帧稳定性、规则去重、场景卸载、对话提交边界和预算封闭失败。
-- manifest 校验、非剧透模组目录、原子开局和活动局防覆盖。
+- manifest 校验、非剧透模组/角色/存档目录、任意顺序准备、原子开局/存档/恢复和活动局防覆盖。
+- 跨 Hermes 对话游标重置、准备态剧情隔离和旧归档恢复兼容。
 
 GitHub Actions 会在 Windows 和 Ubuntu、Python 3.10/3.12 上运行同一套测试。
 

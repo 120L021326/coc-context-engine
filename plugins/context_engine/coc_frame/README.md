@@ -8,12 +8,15 @@
 
 The full Hermes session transcript remains in its database. Only the request-local message list is replaced. In other words, this controls what the model sees, without destroying the audit history stored by Hermes.
 
-## Bootstrap and module manifests
+## Session lifecycle and module manifests
 
-An uninitialized route fails closed and keeps the current player input. The agent then uses:
+An idle runtime fails closed and keeps the current player input/current tool trace. The agent can independently inspect:
 
-1. `coc_context_list_modules` to get a non-spoiler catalog;
-2. `coc_context_start_session` after the player chooses a module.
+1. `coc_context_list_modules` for non-spoiler modules;
+2. `coc_context_list_characters` for character identifiers only;
+3. `coc_context_list_saves` for safe save metadata.
+
+`coc_context_prepare_session` records module/character selections in either order. Character creation sets `character_creation=true` and incrementally commits confirmed fields to `character_draft`. Preparation frames can load character-creation rules and selected character files, but never module overviews, entry scenes, or scenario secrets. `coc_context_begin_session` promotes a complete lobby only after the player explicitly starts.
 
 Every runnable guide requires:
 
@@ -34,7 +37,9 @@ coc/build/guides/<module>/
 }
 ```
 
-The catalog exposes only `id`, `title`, and `player_summary`. It never reads overview text or returns `entry_scene`. While the route is still uninitialized, the fail-closed bootstrap message retains only the current player input and the current turn's tool trace. This lets the model consume a successful catalog result without replaying historical dialogue or calling the same tool again. Starting a session validates the manifest and files, takes the entry scene only from the manifest, atomically writes both runtime state files, sets a dialogue floor after bootstrap, and refuses to overwrite an active session.
+The module catalog exposes only `id`, `title`, and `player_summary`; character/save catalogs likewise return metadata only. Starting validates the manifest and selected character files, takes the entry scene only from the manifest, atomically writes both runtime state files, sets a dialogue floor after preparation, and refuses to overwrite an active session.
+
+`coc_context_save_session` writes an immutable `saves/sessions/<save-id>/` snapshot. With `close=true` it returns to idle. `coc_context_resume_session` validates and atomically restores either a structured snapshot or a compatible legacy `.context.json + .md` archive. A new Hermes chat resets only request-local dialogue cursors through `dialogue_session_id`; durable story facts remain intact.
 
 ## Install
 
@@ -70,7 +75,7 @@ The plugin requires a Hermes version whose `ContextEngine` exposes `select_conte
 
 ## Runtime state
 
-The preferred initialization path is the two bootstrap tools. Manual initialization remains available for administration and compatibility:
+The preferred initialization path is the lifecycle tools. Manual initialization remains available for fallback administration and compatibility:
 
 ```bash
 python coc/scripts/session_state.py init "模组名" --scene "01-开场.md"
@@ -89,6 +94,7 @@ Important boundaries in the JSON state:
 
 - `last_committed_turn`: dialogue at or before this turn has had its durable facts committed and may be compacted.
 - `dialogue_floor_turn`: dialogue at or before this turn belongs to an earlier scene and is excluded entirely.
+- `dialogue_session_id`: binds those relative turn numbers to one Hermes chat; a different chat resets the cursors without resetting game facts.
 - `scene_summary`: evolving summary of the current scene.
 - `scene_history`: completed-scene summaries retained after their full scene files and verbatim dialogue are unloaded.
 - `phase`, `rule_bundles`, `active_players`, `active_npcs`: deterministic route inputs for the next request.
@@ -96,8 +102,15 @@ Important boundaries in the JSON state:
 ## Engine tools
 
 - `coc_context_list_modules`: return ready, needs-import, and invalid module entries without exposing overview secrets or entry scenes.
-- `coc_context_start_session`: atomically initialize the selected manifest-backed module and optional active players; refuse to overwrite an active session.
-- `coc_context_status`: inspect the current route.
+- `coc_context_list_characters`: return character identifiers and storage formats without returning full sheets.
+- `coc_context_list_saves`: return structured/legacy save metadata without story state.
+- `coc_context_prepare_session`: incrementally store module, party, and character draft state without loading story.
+- `coc_context_begin_session`: promote a ready lobby to the manifest entry scene.
+- `coc_context_start_session`: compatibility one-step start when module, characters, and start intent are already explicit.
+- `coc_context_status`: inspect idle/preparing/active lifecycle state.
+- `coc_context_save_session`: create an immutable snapshot, optionally close the active run.
+- `coc_context_resume_session`: atomically restore a validated snapshot; refuse active overwrite.
+- `coc_context_close_session`: explicitly discard active/preparation state only with `confirm=true`.
 - `coc_context_set_route`: switch exploration/combat/sanity/chase/healing/etc.
 - `coc_context_commit`: persist clues, hidden terms, pending items, summaries, and character state before dialogue can be compacted.
 - `coc_context_transition_scene`: atomically move to a validated scene file, save the completed scene summary in `scene_history`, advance `dialogue_floor_turn`, and remove both the old scene source and its verbatim dialogue from the next request.

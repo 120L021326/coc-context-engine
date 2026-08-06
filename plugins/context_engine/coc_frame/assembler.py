@@ -16,8 +16,8 @@ from .dialogue import (
     current_turn_tool_trace,
     dialogue_turn_count,
 )
-from .model import ContextState
-from .routing import rule_path, select_rule_bundles
+from .model import ContextState, PreparationState
+from .routing import infer_rule_bundles, rule_path, select_rule_bundles
 from .state_store import StateStore
 
 
@@ -115,19 +115,12 @@ class FrameAssembler:
         return matches[0] if matches else None
 
     def _character_core_path(self, name: str) -> Path | None:
-        name = _safe_entity_name(name)
-        directory = self.coc_root / "saves" / "characters" / name
-        path = directory / "core.md"
-        return path if path.is_file() else None
+        _safe_entity_name(name)
+        return self.store.character_core_path(name)
 
     def _character_dynamic_path(self, name: str) -> Path | None:
-        name = _safe_entity_name(name)
-        base = self.coc_root / "saves" / "characters"
-        split_state = base / name / "state.json"
-        if split_state.is_file():
-            return split_state
-        legacy = base / f"{name}.md"
-        return legacy if legacy.is_file() else None
+        _safe_entity_name(name)
+        return self.store.character_dynamic_path(name)
 
     def _npc_path(self, state: ContextState, name: str) -> Path | None:
         name = _safe_entity_name(name)
@@ -214,6 +207,177 @@ class FrameAssembler:
                 blocks.append(text)
         return "".join(blocks), labels
 
+    def _preparation_context(
+        self,
+        request_messages: list[dict[str, Any]],
+        preparation: PreparationState,
+        *,
+        conversation_messages: list[dict[str, Any]] | None,
+        incoming_message: dict[str, Any] | None,
+        budget_tokens: int,
+    ) -> AssembledContext:
+        """Build a bounded lobby frame without loading module story sources."""
+
+        incoming_text = self._incoming_text(request_messages, incoming_message)
+        canonical_paths: list[tuple[Path, bool]] = [
+            (self.repository_root / "SOUL.md", False),
+            (self.repository_root / "skills" / "coc7e-keeper" / "SKILL.md", True),
+        ]
+        for player in preparation.active_players:
+            core = self._character_core_path(player)
+            if core:
+                canonical_paths.append((core, False))
+
+        canonical_blocks: list[str] = []
+        canonical_labels: list[str] = []
+        for path, required in canonical_paths:
+            block = self._source_block(path, required=required)
+            if block:
+                label, text = block
+                canonical_labels.append(label)
+                canonical_blocks.append(text)
+        canonical_body = """<coc-context-frame tier="canonical" lifecycle="preparing">
+这是开局准备大厅。只处理模组目录、角色选择/创建和存档恢复；不得开始剧情，
+不得加载或猜测模组总览、入口场景、NPC 秘密和模组真相。
+""" + "".join(canonical_blocks) + "</coc-context-frame>"
+
+        creation_requested = preparation.character_creation or (
+            "character-creation" in infer_rule_bundles(incoming_text)
+        )
+        route_paths = (
+            [
+                rule_path(self.repository_root, "character-creation"),
+                rule_path(self.repository_root, "skills"),
+            ]
+            if creation_requested
+            else []
+        )
+        route_blocks: list[str] = []
+        route_labels: list[str] = []
+        for path in route_paths:
+            label, text = self._source_block(path, required=True)  # type: ignore[misc]
+            route_labels.append(label)
+            route_blocks.append(text)
+        route_body = f"""<coc-context-frame tier="route" lifecycle={json.dumps(preparation.status, ensure_ascii=False)}>
+准备态只允许加载建卡规则和已选择角色；不加载任何剧情文件。
+{''.join(route_blocks)}</coc-context-frame>"""
+
+        dynamic_blocks: list[str] = []
+        dynamic_labels: list[str] = []
+        for player in preparation.active_players:
+            path = self._character_dynamic_path(player)
+            if path:
+                label, text = self._source_block(path, required=False)  # type: ignore[misc]
+                dynamic_labels.append(label)
+                dynamic_blocks.append(text)
+
+        preparation_value = preparation.to_dict()
+        preparation_value["status"] = preparation.status
+        preparation_value["missing"] = preparation.missing
+        tool_trace = current_turn_tool_trace(request_messages, incoming_text)
+        volatile_fixed = f"""<coc-context-frame tier="volatile" lifecycle="preparing">
+===== PREPARATION STATE =====
+{_stable_json(preparation_value)}
+{''.join(dynamic_blocks)}
+===== CURRENT TURN TOOL TRACE =====
+{tool_trace or '（无）'}
+
+===== CURRENT PLAYER INPUT =====
+{incoming_text}
+"""
+
+        canonical_signature = _digest(canonical_body)
+        route_signature = _digest(route_body)
+        canonical_frame = canonical_body.replace(
+            '<coc-context-frame tier="canonical"',
+            f'<coc-context-frame tier="canonical" signature="{canonical_signature}"',
+            1,
+        )
+        route_frame = route_body.replace(
+            '<coc-context-frame tier="route"',
+            f'<coc-context-frame tier="route" signature="{route_signature}"',
+            1,
+        )
+        controls = [
+            deepcopy(message)
+            for message in request_messages
+            if message.get("role") in {"system", "developer"}
+        ]
+        fixed_messages = controls + [
+            {"role": "user", "content": canonical_frame},
+            {"role": "user", "content": route_frame},
+        ]
+
+        budget_limited = budget_tokens > 0
+        usable_tokens = (
+            max(0, budget_tokens - self.reserve_output_tokens)
+            if budget_limited
+            else 0
+        )
+        fixed_estimate = _estimate_tokens(
+            fixed_messages
+            + [{"role": "user", "content": volatile_fixed + "</coc-context-frame>"}]
+        )
+        if budget_limited and fixed_estimate > usable_tokens:
+            raise ContextBudgetError(
+                "准备态权威上下文无法完整装入模型："
+                f"至少约 {fixed_estimate} tokens，可用 {usable_tokens} tokens。"
+            )
+        if budget_limited:
+            dialogue_budget = max(0, usable_tokens - fixed_estimate)
+            summary_chars = min(self.dialogue_summary_chars, dialogue_budget // 3)
+            recent_chars = min(
+                self.dialogue_recent_chars, max(0, dialogue_budget - summary_chars)
+            )
+        else:
+            summary_chars = self.dialogue_summary_chars
+            recent_chars = self.dialogue_recent_chars
+        window = build_dialogue_window(
+            conversation_messages,
+            incoming_text=incoming_text,
+            dialogue_floor_turn=preparation.dialogue_floor_turn,
+            last_committed_turn=preparation.last_committed_turn,
+            recent_messages=self.recent_messages,
+            summary_chars=summary_chars,
+            recent_chars=recent_chars,
+        )
+        volatile_frame = volatile_fixed + f"""
+
+===== COMPACTED OLDER DIALOGUE =====
+{window.summary or '（无）'}
+
+===== RECENT DIALOGUE =====
+{window.recent or '（无）'}
+</coc-context-frame>"""
+        messages = fixed_messages + [{"role": "user", "content": volatile_frame}]
+        estimated = _estimate_tokens(messages)
+        if budget_limited and estimated > usable_tokens:
+            if window.uncommitted_turns:
+                raise ContextBudgetError(
+                    "准备态未提交对话超过上下文预算，拒绝丢弃："
+                    f"turns={list(window.uncommitted_turns)}。"
+                    "请先调用 coc_context_prepare_session 提交角色草稿。"
+                )
+            volatile_frame = volatile_fixed + (
+                "\n\n===== DIALOGUE =====\n"
+                "（对话因预算不足已省略；准备状态未截断。）\n"
+                "</coc-context-frame>"
+            )
+            messages = fixed_messages + [{"role": "user", "content": volatile_frame}]
+            estimated = _estimate_tokens(messages)
+        if budget_limited and estimated > usable_tokens:
+            raise ContextBudgetError(
+                f"移除准备对话后仍需约 {estimated} tokens，可用 {usable_tokens} tokens。"
+            )
+        return AssembledContext(
+            messages=messages,
+            canonical_signature=canonical_signature,
+            route_signature=route_signature,
+            estimated_tokens=estimated,
+            observed_turn=window.total_turns + (1 if incoming_text else 0),
+            sources=tuple(canonical_labels + route_labels + dynamic_labels),
+        )
+
     @staticmethod
     def _incoming_text(
         request_messages: list[dict[str, Any]], incoming_message: dict[str, Any] | None
@@ -237,13 +401,23 @@ class FrameAssembler:
         incoming_message: dict[str, Any] | None = None,
         budget_tokens: int = 0,
     ) -> AssembledContext:
-        state = self.store.load()
-        if not state.module or not state.scene or state.scene.startswith("（"):
+        state = self.store.load_active()
+        if state is None:
+            preparation = self.store.load_preparation()
+            if preparation is not None:
+                return self._preparation_context(
+                    request_messages,
+                    preparation,
+                    conversation_messages=conversation_messages,
+                    incoming_message=incoming_message,
+                    budget_tokens=budget_tokens,
+                )
             raise ContextAssemblyError(
-                "context_state.json/live.md 缺少有效的模组名或场景指针。"
-                "这是 bootstrap 状态：不要开始剧情；从 "
-                "coc_context_list_modules 取得非剧透目录，让玩家选择后调用 "
-                "coc_context_start_session；不要自行读取所有 guide。"
+                "当前没有活动跑团或准备大厅。这是 bootstrap 状态：不要开始剧情；"
+                "按玩家意图使用 coc_context_list_modules、"
+                "coc_context_list_characters、coc_context_list_saves，或调用 "
+                "coc_context_prepare_session 记录模组/角色选择；"
+                "从存档继续时调用 coc_context_resume_session。不要自行扫描剧情文件。"
             )
         incoming_text = self._incoming_text(request_messages, incoming_message)
         if not state.commit_tracking_started:

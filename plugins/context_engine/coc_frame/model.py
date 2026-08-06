@@ -45,6 +45,7 @@ class ContextState:
     dialogue_floor_turn: int = 0
     last_committed_turn: int = 0
     commit_tracking_started: bool = False
+    dialogue_session_id: str = ""
 
     @classmethod
     def from_dict(cls, value: dict[str, Any] | None) -> "ContextState":
@@ -90,8 +91,73 @@ class ContextState:
             self.dialogue_floor_turn, self.last_committed_turn
         )
         self.commit_tracking_started = bool(self.commit_tracking_started)
+        self.dialogue_session_id = str(self.dialogue_session_id or "").strip()
         self.schema_version = 1
         return self
+
+    def to_dict(self) -> dict[str, Any]:
+        self.normalized()
+        return asdict(self)
+
+
+@dataclass
+class PreparationState:
+    """Durable pre-game lobby state without loading scenario secrets."""
+
+    schema_version: int = 1
+    selected_module: str = ""
+    active_players: list[str] = field(default_factory=list)
+    character_creation: bool = False
+    character_draft: dict[str, Any] = field(default_factory=dict)
+    dialogue_floor_turn: int = 0
+    last_committed_turn: int = 0
+    dialogue_session_id: str = ""
+
+    @classmethod
+    def from_dict(cls, value: dict[str, Any] | None) -> "PreparationState":
+        source = value or {}
+        known_fields = cls.__dataclass_fields__
+        state = cls(**{key: source[key] for key in known_fields if key in source})
+        return state.normalized()
+
+    def normalized(self) -> "PreparationState":
+        self.selected_module = str(self.selected_module or "").strip()
+        self.active_players = _sorted_unique(self.active_players)
+        self.character_creation = bool(self.character_creation)
+        self.character_draft = (
+            dict(self.character_draft)
+            if isinstance(self.character_draft, dict)
+            else {}
+        )
+        try:
+            self.dialogue_floor_turn = max(0, int(self.dialogue_floor_turn))
+        except (TypeError, ValueError):
+            self.dialogue_floor_turn = 0
+        try:
+            self.last_committed_turn = max(0, int(self.last_committed_turn))
+        except (TypeError, ValueError):
+            self.last_committed_turn = 0
+        self.dialogue_floor_turn = min(
+            self.dialogue_floor_turn, self.last_committed_turn
+        )
+        self.dialogue_session_id = str(self.dialogue_session_id or "").strip()
+        self.schema_version = 1
+        return self
+
+    @property
+    def missing(self) -> list[str]:
+        missing: list[str] = []
+        if not self.selected_module:
+            missing.append("module")
+        if not self.active_players:
+            missing.append("characters")
+        return missing
+
+    @property
+    def status(self) -> str:
+        if self.character_creation:
+            return "character_creation"
+        return "ready" if not self.missing else "preparing"
 
     def to_dict(self) -> dict[str, Any]:
         self.normalized()
