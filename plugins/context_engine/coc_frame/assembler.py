@@ -65,7 +65,7 @@ class FrameAssembler:
         return marker + body + "\n</coc-context-frame>"
 
     def _canonical(self, state: ContextState) -> tuple[str, list[str]]:
-        paths = [self.repository_root / "SOUL.md", self.repository_root / "skills" / "coc7e-keeper" / "SKILL.md", rule_path(self.repository_root, "core-check"), self.store.guide_dir(state.module) / "00-总览.md"]
+        paths = [self.repository_root / "SOUL.md", self.repository_root / "skills" / "coc-trpg" / "SKILL.md", self.repository_root / "skills" / "coc7e-keeper" / "SKILL.md", rule_path(self.repository_root, "core-check"), self.store.guide_dir(state.module) / "00-总览.md"]
         appendix = self.store.guide_dir(state.module) / "附录-角色与怪物.md"
         if appendix.is_file(): paths.append(appendix)
         for name in state.characters:
@@ -92,7 +92,7 @@ class FrameAssembler:
         return "\n===== LIVE SCENE GROUPS =====\n" + groups + "\nCurrent scenes are complete. Do not mix information across scene groups.\n" + "".join(blocks), labels
 
     def _preparation(self, preparation: PreparationState, incoming: str) -> tuple[str, str, list[str]]:
-        paths = [self.repository_root / "SOUL.md", self.repository_root / "skills" / "coc7e-keeper" / "SKILL.md"]
+        paths = [self.repository_root / "SOUL.md", self.repository_root / "skills" / "coc-trpg" / "SKILL.md", self.repository_root / "skills" / "coc7e-keeper" / "SKILL.md"]
         for name in preparation.characters:
             path = self.store.character_core_path(name)
             if path.is_file(): paths.append(path)

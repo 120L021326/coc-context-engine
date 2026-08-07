@@ -23,6 +23,9 @@ class Fixture(unittest.TestCase):
         refs = self.repo / "skills" / "coc7e-keeper" / "references"
         refs.mkdir(parents=True)
         (self.repo / "SOUL.md").write_text("SOUL", encoding="utf-8")
+        runtime_skill = self.repo / "skills" / "coc-trpg" / "SKILL.md"
+        runtime_skill.parent.mkdir(parents=True)
+        runtime_skill.write_text("RUNTIME", encoding="utf-8")
         (self.repo / "skills" / "coc7e-keeper" / "SKILL.md").write_text("KEEPER", encoding="utf-8")
         # The routing module owns the source names; use its actual paths.
         from coc_frame.routing import RULE_FILES
@@ -86,6 +89,12 @@ class ContextV3Tests(Fixture):
         self.assertTrue(result["ok"], result)
         self.assertEqual(result["result"]["status"], "resolved")
         self.assertEqual(self.store.load_active().pending_beats, {})
+
+    def test_runtime_skill_is_in_the_canonical_frame_after_skill_view_is_deduplicated(self):
+        self.start()
+        incoming = {"role": "user", "content": "begin"}
+        frame = self.engine.select_context([incoming], conversation_messages=[], incoming_message=incoming, budget_tokens=100000)
+        self.assertIn("RUNTIME", frame[0]["content"])
 
     def test_action_only_is_not_silently_resolved_without_structured_result(self):
         self.start()
