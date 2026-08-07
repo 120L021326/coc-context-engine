@@ -322,7 +322,13 @@ class CocFrameEngine(ContextEngine):
             "pending_add": {"type": "array", "items": {"type": "string"}},
             "pending_remove": {"type": "array", "items": {"type": "string"}},
             "scene_summary": {"type": "string"},
-            "scene_summaries": {"type": "object"},
+            "scene_summaries": {
+                "type": "object",
+                "description": (
+                    "本次原子结算移动前或移动后场景的摘要；"
+                    "最后一名调查员离开的场景会自动归档到 scene_history。"
+                ),
+            },
             "character_states": {"type": "object"},
         }
         return [

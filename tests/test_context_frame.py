@@ -548,6 +548,41 @@ class ContextFrameTests(ContextFrameFixture):
         after = self.store.load().to_dict()
         self.assertEqual(after, before)
 
+    def test_resolve_cycle_archives_summary_when_every_pc_leaves_scene(self):
+        self.restart_multiplayer()
+        result = self.store.resolve_action_cycle(
+            actions=[
+                {"character": "林雁", "action": "前往新场景"},
+                {"character": "阿瑟", "action": "与林雁汇合后前往新场景"},
+            ],
+            movements=[
+                {
+                    "players": ["林雁", "阿瑟"],
+                    "next_scene": "新场景",
+                    "expected_scene": "旧场景",
+                }
+            ],
+            commit={
+                "scene_summaries": {
+                    "旧场景": "两人完成旧场景调查后离开。",
+                    "新场景": "两人已经在新场景汇合。",
+                }
+            },
+            resolution_summary="林雁和阿瑟离开旧场景，并在新场景汇合。",
+            completion_turn=3,
+        )
+        self.assertTrue(result["completion_pending"])
+        state = self.store.load()
+        self.assertEqual(
+            state.scene_history["01-旧场景.md"],
+            "两人完成旧场景调查后离开。",
+        )
+        self.assertEqual(
+            state.scene_states["02-新场景.md"]["scene_summary"],
+            "两人已经在新场景汇合。",
+        )
+        self.assertNotIn("01-旧场景.md", state.scene_states)
+
     def test_action_cycle_requires_a_commit_after_resolution_begins(self):
         self.restart_multiplayer()
         self.store.commit(last_committed_turn=1)

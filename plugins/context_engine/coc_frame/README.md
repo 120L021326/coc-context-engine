@@ -130,7 +130,7 @@ The volatile frame adds computed `scene_groups` and `action_gate` views. In a sp
 - `coc_context_close_session`: explicitly discard active/preparation state only with `confirm=true`.
 - `coc_context_set_route`: switch exploration/combat/sanity/chase/healing/etc.
 - `coc_context_submit_actions`: atomically register every PC action present in the current message; automatically enter resolution when no PC is missing.
-- `coc_context_resolve_cycle`: preferred atomic multiplayer transaction. It can finish collecting a complete action batch, split/move PCs, update per-scene routes, commit facts, and stage the visible resolution in one call. Scene destinations accept exact guide filenames or unambiguous aliases.
+- `coc_context_resolve_cycle`: preferred atomic multiplayer transaction. It can finish collecting a complete action batch, split/move PCs, update per-scene routes, commit facts, and stage the visible resolution in one call. Scene destinations accept exact guide filenames or unambiguous aliases. `commit.scene_summaries` may cover scenes live either before or after movement; a scene vacated by its last PC is written to `scene_history` instead of being rejected.
 - `coc_context_action_cycle`: low-level compatibility/recovery operations such as withdraw; normal turns use the two high-level tools above.
 - `coc_context_move_players`: low-level recovery movement; normal multiplayer movement belongs in `resolve_cycle.movements`.
 - `coc_context_commit`: persist facts directly in solo mode or recovery flows; normal multiplayer resolution places them in `resolve_cycle.commit`.

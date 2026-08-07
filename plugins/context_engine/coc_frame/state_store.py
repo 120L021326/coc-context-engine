@@ -1420,6 +1420,7 @@ class StateStore:
             elif actions:
                 raise ValueError("当前已经 resolving；不得重复提交 actions。")
 
+            pre_movement_scenes = set(state.player_locations.values())
             if movements is not None and not isinstance(movements, list):
                 raise ValueError("movements 必须是 JSON 数组。")
             seen_movers: set[str] = set()
@@ -1490,12 +1491,43 @@ class StateStore:
                 raise ValueError(
                     "commit 包含未知字段: " + ", ".join(unknown_commit)
                 )
-            raw_summaries = commit_args.get("scene_summaries")
-            if isinstance(raw_summaries, dict):
-                commit_args["scene_summaries"] = {
-                    self.resolve_scene_reference(state.module, str(scene)): summary
-                    for scene, summary in raw_summaries.items()
-                }
+            raw_summaries = commit_args.pop("scene_summaries", None)
+            if raw_summaries is not None:
+                if not isinstance(raw_summaries, dict):
+                    raise ValueError("scene_summaries 必须是 JSON 对象")
+                resolved_summaries: dict[str, Any] = {}
+                for scene_ref, summary in raw_summaries.items():
+                    scene_name = self.resolve_scene_reference(
+                        state.module, str(scene_ref)
+                    )
+                    if scene_name in resolved_summaries:
+                        raise ValueError(
+                            f"scene_summaries 重复引用同一场景: {scene_name}"
+                        )
+                    resolved_summaries[scene_name] = summary
+
+                current_scenes = set(state.player_locations.values())
+                cycle_scenes = pre_movement_scenes | current_scenes
+                unrelated = sorted(
+                    set(resolved_summaries).difference(cycle_scenes),
+                    key=str.casefold,
+                )
+                if unrelated:
+                    raise ValueError(
+                        "不能提交本次行动周期之外场景的摘要: "
+                        + ", ".join(unrelated)
+                    )
+                for scene_name, summary in resolved_summaries.items():
+                    summary_text = str(summary).strip()
+                    if scene_name in current_scenes:
+                        scene_state = dict(state.scene_states.get(scene_name, {}))
+                        scene_state["scene_summary"] = summary_text
+                        state.scene_states[scene_name] = scene_state
+                    elif summary_text:
+                        # The last investigator left during this same atomic
+                        # transaction. Preserve the final summary as history
+                        # instead of rejecting it as a non-live scene.
+                        state.scene_history[scene_name] = summary_text
             commit_args["last_committed_turn"] = max(0, int(completion_turn))
             state = self._apply_commit_to_state(state, **commit_args)
             self._stage_completion_in_state(
