@@ -1,5 +1,4 @@
-"""Atomic persistence and the four v2 context-engine operations."""
-
+"""Atomic v3 state, semantic play requests, and engine-derived synchronization."""
 from __future__ import annotations
 
 import json
@@ -14,81 +13,70 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from .model import BEAT_KINDS, ContextState, PHASES, PreparationState, phase, unique
+from .model import ContextState, PreparationState, phase, unique
 
 
-def _write_json(path: Path, value: dict[str, Any]) -> None:
+def _write(path: Path, value: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    handle, temporary_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
-    temporary = Path(temporary_name)
+    fd, temp_name = tempfile.mkstemp(dir=path.parent, prefix=".state.", suffix=".tmp")
     try:
-        with os.fdopen(handle, "w", encoding="utf-8", newline="\n") as stream:
-            json.dump(value, stream, ensure_ascii=False, indent=2, sort_keys=True)
-            stream.write("\n")
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temporary, path)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(value, handle, ensure_ascii=False, indent=2, sort_keys=True)
+            handle.write("\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temp_name, path)
     finally:
-        if temporary.exists():
-            temporary.unlink()
+        if os.path.exists(temp_name):
+            os.unlink(temp_name)
 
 
-def _component(value: Any, label: str) -> str:
-    name = str(value or "").strip()
-    if not name or name in {".", ".."} or Path(name).name != name or "/" in name or "\\" in name:
-        raise ValueError(f"{label} 必须是单一路径名称")
-    return name
+def _name(value: Any, label: str) -> str:
+    text = str(value or "").strip()
+    if not text or text in {".", ".."} or Path(text).name != text or "/" in text or "\\" in text:
+        raise ValueError(f"{label} must be one path component")
+    return text
 
 
-def _values(value: Any, label: str) -> list[str]:
+def _list(value: Any, label: str) -> list[str]:
     if value is None:
         return []
     if not isinstance(value, list):
-        raise ValueError(f"{label} 必须是数组")
+        raise ValueError(f"{label} must be an array")
     return unique([str(item) for item in value])
 
 
-def _roll(expr: str, *, target: int | None, difficulty: str, bonus: int, penalty: int) -> dict[str, Any]:
-    """Small self-contained dice evaluator; its result is persisted before narration."""
-    compact = str(expr).lower().replace(" ", "")
-    if not re.fullmatch(r"\d*d\d+(?:[+-]\d+)?", compact):
-        raise ValueError("骰子表达式只支持 NdM 与可选整数修正")
-    match = re.fullmatch(r"(\d*)d(\d+)([+-]\d+)?", compact)
-    count, sides, modifier = int(match.group(1) or 1), int(match.group(2)), int(match.group(3) or 0)  # type: ignore[union-attr]
-    if not 1 <= count <= 100 or not 1 <= sides <= 10000:
-        raise ValueError("骰子数量或面数超出安全范围")
-    if bonus < 0 or penalty < 0:
-        raise ValueError("奖惩骰不能为负数")
-    bonus, penalty = max(bonus - penalty, 0), max(penalty - bonus, 0)
+def _roll(expr: Any, target: Any = None, difficulty: str = "normal", bonus: Any = 0, penalty: Any = 0) -> dict[str, Any]:
+    match = re.fullmatch(r"(\d*)d(\d+)([+-]\d+)?", str(expr).lower().replace(" ", ""))
+    if not match:
+        raise ValueError("dice expression supports NdM with an optional integer modifier")
+    number, sides, modifier = int(match.group(1) or 1), int(match.group(2)), int(match.group(3) or 0)
+    if not 1 <= number <= 100 or not 1 <= sides <= 10000:
+        raise ValueError("dice range is invalid")
+    bonus, penalty = max(int(bonus) - int(penalty), 0), max(int(penalty) - int(bonus), 0)
     if bonus or penalty:
-        if (count, sides, modifier) != (1, 100, 0):
-            raise ValueError("奖惩骰仅适用于无修正的 1d100")
+        if (number, sides, modifier) != (1, 100, 0):
+            raise ValueError("bonus/penalty dice only apply to 1d100")
         ones = random.randint(0, 9)
         tens = [random.randint(0, 9) for _ in range(1 + bonus + penalty)]
-        candidates = [ten * 10 + ones or 100 for ten in tens]
-        total = min(candidates) if bonus else max(candidates)
-        detail: dict[str, Any] = {"ones": ones, "tens": tens, "candidates": candidates}
+        choices = [ten * 10 + ones or 100 for ten in tens]
+        total, detail = (min(choices) if bonus else max(choices)), {"ones": ones, "tens": tens, "candidates": choices}
     else:
-        rolls = [random.randint(1, sides) for _ in range(count)]
-        total = sum(rolls) + modifier
-        detail = {"rolls": rolls, "modifier": modifier}
-    result: dict[str, Any] = {"expression": compact, "total": total, "detail": detail}
+        rolls = [random.randint(1, sides) for _ in range(number)]
+        total, detail = sum(rolls) + modifier, {"rolls": rolls, "modifier": modifier}
+    result: dict[str, Any] = {"expression": str(expr), "total": total, "detail": detail}
     if target is not None:
-        if (count, sides, modifier) != (1, 100, 0):
-            raise ValueError("带目标值的 CoC 检定必须使用 1d100")
-        if not 1 <= int(target) <= 100 or difficulty not in {"normal", "hard", "extreme"}:
-            raise ValueError("目标值或难度无效")
+        if (number, sides, modifier) != (1, 100, 0) or difficulty not in {"normal", "hard", "extreme"}:
+            raise ValueError("invalid CoC check parameters")
         target = int(target)
         threshold = target // {"normal": 1, "hard": 2, "extreme": 5}[difficulty]
         level = "fumble" if total == 100 or (total >= 96 and target < 50) else "critical" if total == 1 else "extreme" if total <= target // 5 else "hard" if total <= target // 2 else "success" if total <= target else "fail"
-        result.update({"target": target, "difficulty": difficulty, "level": level, "passed": level not in {"fumble", "fail"} and total <= threshold})
+        result.update(target=target, difficulty=difficulty, level=level, passed=level not in {"fumble", "fail"} and total <= threshold)
     return result
 
 
 class StateStore:
-    """v2 state store. It never reads or writes the retired live.md mirror."""
-
-    def __init__(self, coc_root: Path):
+    def __init__(self, coc_root: str | Path):
         self.coc_root = Path(coc_root).resolve()
         self.saves_dir = self.coc_root / "saves"
         self.state_path = self.saves_dir / "context_state.json"
@@ -97,291 +85,383 @@ class StateStore:
         self._lock = threading.RLock()
 
     def guide_dir(self, module: str) -> Path:
-        return self.coc_root / "build" / "guides" / _component(module, "模组")
+        return self.coc_root / "build" / "guides" / _name(module, "module")
+
+    def resolve_scene(self, module: str, scene: str, must_exist: bool = True) -> Path:
+        root = self.guide_dir(module).resolve()
+        path = (root / _name(scene, "scene")).resolve()
+        try:
+            path.relative_to(root)
+        except ValueError as exc:
+            raise ValueError("scene escapes guide directory") from exc
+        if must_exist and not path.is_file():
+            raise FileNotFoundError(f"guide scene does not exist: {scene}")
+        return path
 
     def load_manifest(self, module: str) -> dict[str, Any]:
         path = self.guide_dir(module) / "manifest.json"
         if not path.is_file():
-            raise FileNotFoundError(f"模组缺少 manifest.json: {module}")
+            raise FileNotFoundError(f"module lacks manifest.json: {module}")
         value = json.loads(path.read_text(encoding="utf-8"))
-        if value.get("schema_version") != 1 or not str(value.get("entry_scene", "")).strip():
-            raise ValueError(f"模组 manifest 无效: {module}")
-        self.resolve_scene(module, str(value["entry_scene"]), must_exist=True)
+        if value.get("schema_version") != 1 or not value.get("entry_scene"):
+            raise ValueError("manifest is invalid")
+        self.resolve_scene(module, value["entry_scene"])
         return value
 
-    def resolve_scene(self, module: str, scene: str, *, must_exist: bool = True) -> Path:
-        guide = self.guide_dir(module).resolve()
-        path = (guide / _component(scene, "场景")).resolve()
-        try:
-            path.relative_to(guide)
-        except ValueError as exc:
-            raise ValueError("场景超出 guide 目录") from exc
-        if must_exist and not path.is_file():
-            raise FileNotFoundError(f"找不到场景 guide: {scene}")
-        return path
-
     def character_core_path(self, name: str) -> Path:
-        name = _component(name, "角色")
-        # v2 preserves the project's existing one-file character cards while
-        # also accepting the newer directory/core.md layout.
+        name = _name(name, "character")
         flat = self.saves_dir / "characters" / f"{name}.md"
         return flat if flat.is_file() else self.saves_dir / "characters" / name / "core.md"
 
     def character_state_path(self, name: str) -> Path:
-        return self.saves_dir / "characters" / _component(name, "角色") / "state.json"
+        return self.saves_dir / "characters" / _name(name, "character") / "state.json"
 
     def load_active(self) -> ContextState | None:
-        if not self.state_path.is_file():
-            return None
-        return ContextState.from_dict(json.loads(self.state_path.read_text(encoding="utf-8")))
+        return ContextState.from_dict(json.loads(self.state_path.read_text(encoding="utf-8"))) if self.state_path.is_file() else None
 
     def require_active(self) -> ContextState:
         state = self.load_active()
         if state is None:
-            raise ValueError("当前没有活动跑团")
+            raise ValueError("there is no active session")
         return state
 
     def save(self, state: ContextState) -> ContextState:
-        state = state.normalized()
-        _write_json(self.state_path, state.to_dict())
+        _write(self.state_path, state.to_dict())
         return state
 
     def load_preparation(self) -> PreparationState | None:
-        if not self.preparation_path.is_file():
-            return None
-        return PreparationState.from_dict(json.loads(self.preparation_path.read_text(encoding="utf-8")))
+        return PreparationState.from_dict(json.loads(self.preparation_path.read_text(encoding="utf-8"))) if self.preparation_path.is_file() else None
 
-    def _save_preparation(self, preparation: PreparationState) -> PreparationState:
-        _write_json(self.preparation_path, preparation.to_dict())
-        return preparation
+    def _save_preparation(self, preparation: PreparationState) -> None:
+        _write(self.preparation_path, preparation.to_dict())
 
     def bind_dialogue_session(self, session_id: str) -> None:
-        with self._lock:
-            active = self.load_active()
-            if active:
-                if active.dialogue["session_id"] != session_id:
-                    active.dialogue = {"session_id": session_id, "floor_turn": 0, "committed_turn": 0}
-                    self.save(active)
-                return
-            preparation = self.load_preparation()
-            if preparation and preparation.dialogue["session_id"] != session_id:
-                preparation.dialogue = {"session_id": session_id, "floor_turn": 0, "committed_turn": 0}
-                self._save_preparation(preparation)
+        state = self.load_active()
+        if state and state.dialogue["session_id"] != session_id:
+            state.dialogue = {"session_id": session_id, "floor_turn": 0, "committed_turn": 0}
+            self.save(state)
 
-    def catalog(self, kinds: list[str]) -> dict[str, Any]:
-        kinds = _values(kinds, "kinds") or ["modules", "characters", "saves"]
-        unknown = set(kinds).difference({"modules", "characters", "saves"})
-        if unknown:
-            raise ValueError("未知目录类型: " + ", ".join(sorted(unknown)))
+    def catalog(self, kinds: Any) -> dict[str, Any]:
+        selected = _list(kinds, "kinds") or ["modules", "characters", "saves"]
+        if not set(selected) <= {"modules", "characters", "saves"}:
+            raise ValueError("unknown catalog kind")
         result: dict[str, Any] = {}
-        if "modules" in kinds:
-            modules = []
-            base = self.coc_root / "build" / "guides"
-            for guide in sorted(base.iterdir() if base.is_dir() else [], key=lambda item: item.name.casefold()):
-                if not guide.is_dir():
-                    continue
+        if "modules" in selected:
+            result["modules"] = []
+            root = self.coc_root / "build" / "guides"
+            for path in sorted(root.iterdir() if root.is_dir() else [], key=lambda item: item.name.casefold()):
                 try:
-                    manifest = self.load_manifest(guide.name)
-                    modules.append({"id": guide.name, "title": manifest.get("title", guide.name), "player_summary": manifest.get("player_summary", "")})
+                    if path.is_dir():
+                        manifest = self.load_manifest(path.name)
+                        result["modules"].append({"id": path.name, "title": manifest.get("title", path.name), "player_summary": manifest.get("player_summary", "")})
                 except (ValueError, FileNotFoundError, json.JSONDecodeError):
-                    continue
-            result["modules"] = modules
-        if "characters" in kinds:
-            base = self.saves_dir / "characters"
-            characters: list[dict[str, Any]] = []
-            for path in sorted(base.iterdir() if base.is_dir() else [], key=lambda item: item.name.casefold()):
-                if path.is_file() and path.suffix.lower() == ".md":
-                    characters.append({"name": path.stem, "has_core": True})
-                elif path.is_dir():
-                    characters.append({"name": path.name, "has_core": (path / "core.md").is_file()})
-            result["characters"] = characters
-        if "saves" in kinds:
-            saves = []
+                    pass
+        if "characters" in selected:
+            root = self.saves_dir / "characters"
+            result["characters"] = [{"name": path.stem if path.is_file() else path.name, "has_core": path.is_file() or (path / "core.md").is_file()} for path in sorted(root.iterdir() if root.is_dir() else [], key=lambda item: item.name.casefold()) if path.is_dir() or path.suffix.lower() == ".md"]
+        if "saves" in selected:
+            result["saves"] = []
             for path in sorted(self.sessions_dir.iterdir() if self.sessions_dir.is_dir() else [], key=lambda item: item.name, reverse=True):
                 try:
-                    metadata = json.loads((path / "manifest.json").read_text(encoding="utf-8"))
+                    manifest = json.loads((path / "manifest.json").read_text(encoding="utf-8"))
                     state = ContextState.from_dict(json.loads((path / "context_state.json").read_text(encoding="utf-8")))
-                    saves.append({"id": metadata["id"], "label": metadata["label"], "module": state.module, "characters": state.characters, "saved_at": metadata["saved_at"]})
-                except (FileNotFoundError, KeyError, ValueError, json.JSONDecodeError):
-                    continue
-            result["saves"] = saves
+                    result["saves"].append({"id": manifest["id"], "label": manifest["label"], "module": state.module, "characters": state.characters, "saved_at": manifest["saved_at"]})
+                except Exception:
+                    pass
         return result
 
-    def setup(self, *, module: str | None = None, characters: list[str] | None = None, character_creation: bool | None = None, character_draft: dict[str, Any] | None = None, start: bool = False, dialogue_turn: int = 0, dialogue_session_id: str = "") -> dict[str, Any]:
-        with self._lock:
-            if self.load_active() is not None:
-                raise ValueError("已有活动跑团；请先保存并 discard，或 resume 存档")
-            prep = self.load_preparation() or PreparationState()
-            if module is not None:
-                self.load_manifest(_component(module, "模组"))
-                prep.module = str(module).strip()
-            if characters is not None:
-                names = [_component(name, "角色") for name in _values(characters, "characters")]
-                for name in names:
-                    if not self.character_core_path(name).is_file():
-                        raise FileNotFoundError(f"角色缺少 core.md: {name}")
-                prep.characters = names
-            if character_creation is not None:
-                prep.character_creation = bool(character_creation)
-            if character_draft is not None:
-                prep.character_draft = dict(character_draft)
-            prep.dialogue = {"session_id": dialogue_session_id, "floor_turn": dialogue_turn, "committed_turn": dialogue_turn}
-            prep.normalized()
-            if not start:
-                self._save_preparation(prep)
-                return {"lifecycle": "preparing", "missing": prep.missing, "preparation": prep.to_dict()}
-            if prep.missing:
-                raise ValueError("无法开局，仍缺少: " + ", ".join(prep.missing))
-            manifest = self.load_manifest(prep.module)
-            entry = str(manifest["entry_scene"])
-            character_states: dict[str, Any] = {}
-            for name in prep.characters:
-                path = self.character_state_path(name)
-                if path.is_file():
-                    try: character_states[name] = json.loads(path.read_text(encoding="utf-8"))
-                    except json.JSONDecodeError: character_states[name] = {}
-            state = ContextState(module=prep.module, characters=prep.characters, locations={name: entry for name in prep.characters}, scenes={entry: {"phase": "exploration", "npcs": [], "summary": "", "rules": []}}, character_states=character_states, dialogue=prep.dialogue)
-            self.save(state)
-            self.preparation_path.unlink(missing_ok=True)
-            return {"lifecycle": "active", "state": state.to_dict()}
+    def setup(self, **values: Any) -> dict[str, Any]:
+        if self.load_active():
+            raise ValueError("an active session already exists")
+        preparation = self.load_preparation() or PreparationState()
+        if values.get("module") is not None:
+            preparation.module = _name(values["module"], "module")
+            self.load_manifest(preparation.module)
+        if values.get("characters") is not None:
+            preparation.characters = [_name(name, "character") for name in _list(values["characters"], "characters")]
+            for name in preparation.characters:
+                if not self.character_core_path(name).is_file():
+                    raise FileNotFoundError(f"character card does not exist: {name}")
+        preparation.character_creation = bool(values.get("character_creation", preparation.character_creation))
+        preparation.character_draft = dict(values.get("character_draft") or preparation.character_draft)
+        preparation.dialogue = {"session_id": values.get("dialogue_session_id", ""), "floor_turn": values.get("dialogue_turn", 0), "committed_turn": values.get("dialogue_turn", 0)}
+        if not values.get("start"):
+            self._save_preparation(preparation)
+            return {"lifecycle": "preparing", "missing": preparation.missing, "preparation": preparation.to_dict()}
+        if preparation.missing:
+            raise ValueError("cannot start; missing " + ", ".join(preparation.missing))
+        entry = self.load_manifest(preparation.module)["entry_scene"]
+        character_states: dict[str, Any] = {}
+        for name in preparation.characters:
+            path = self.character_state_path(name)
+            if path.is_file():
+                try:
+                    character_states[name] = json.loads(path.read_text(encoding="utf-8"))
+                except json.JSONDecodeError:
+                    character_states[name] = {}
+        state = ContextState(module=preparation.module, characters=preparation.characters, locations={name: entry for name in preparation.characters}, scenes={entry: {"phase": "exploration", "npcs": [], "summary": "", "rules": []}}, character_states=character_states, dialogue=preparation.dialogue)
+        self.save(state)
+        self.preparation_path.unlink(missing_ok=True)
+        return {"lifecycle": "active", "state": state.to_dict()}
 
-    def _validate_actions(self, state: ContextState, actions: list[dict[str, Any]]) -> dict[str, dict[str, str]]:
-        declared: dict[str, dict[str, str]] = {}
-        for raw in actions:
-            if not isinstance(raw, dict): raise ValueError("actions 每项必须是对象")
-            character = _component(raw.get("character"), "角色")
-            if character not in state.characters: raise ValueError(f"不是活动角色: {character}")
-            intent, unable = str(raw.get("intent", "")).strip(), str(raw.get("unable_reason", "")).strip()
-            if bool(intent) == bool(unable): raise ValueError("每名角色必须提供 intent 或 unable_reason 之一")
-            if character in declared: raise ValueError(f"动作重复: {character}")
-            declared[character] = {"intent": intent, "unable_reason": unable, "spoken": str(raw.get("spoken", "")).strip()}
-        return declared
+    def _actions(self, state: ContextState, rows: Any) -> dict[str, dict[str, Any]]:
+        result: dict[str, dict[str, Any]] = {}
+        if rows is not None and not isinstance(rows, list):
+            raise ValueError("actions must be an array")
+        for row in rows or []:
+            if not isinstance(row, dict):
+                raise ValueError("action must be an object")
+            character, kind = _name(row.get("character"), "character"), str(row.get("kind", "act"))
+            if character not in state.characters or character in result or kind not in {"act", "pass", "travel"}:
+                raise ValueError("action is invalid, duplicate, or unknown")
+            if character not in state.eligible():
+                raise ValueError(f"{character} cannot act: {state.eligibility[character]['reason'] or 'state restriction'}")
+            intent = str(row.get("intent", "pass" if kind == "pass" else "")).strip()
+            if kind != "pass" and not intent:
+                raise ValueError("act and travel require intent")
+            travel = row.get("travel") or {}
+            if kind == "travel":
+                if not isinstance(travel, dict) or not travel.get("to"):
+                    raise ValueError("travel requires travel.to")
+                self.resolve_scene(state.module, _name(travel["to"], "travel destination"))
+            result[character] = {"kind": kind, "intent": intent, "spoken": str(row.get("spoken", "")).strip(), "travel": travel}
+        return result
 
-    def _validate_checks(self, checks: list[dict[str, Any]], previous: dict[str, Any]) -> dict[str, Any]:
-        merged = dict(previous)
-        for raw in checks:
-            if not isinstance(raw, dict): raise ValueError("checks 每项必须是对象")
-            check_id = _component(raw.get("id"), "check ID")
-            if check_id in merged: continue
-            result = _roll(str(raw.get("dice", "")), target=raw.get("target"), difficulty=str(raw.get("difficulty", "normal")), bonus=int(raw.get("bonus", 0) or 0), penalty=int(raw.get("penalty", 0) or 0))
-            result["hidden"] = bool(raw.get("hidden", False))
-            merged[check_id] = result
-        return merged
+    def _scope(self, state: ContextState, scope: Any) -> tuple[set[str], set[str]]:
+        if not isinstance(scope, dict) or scope.get("type") not in {"characters", "scenes", "global"}:
+            raise ValueError("event must declare scope")
+        if scope["type"] == "global":
+            return set(state.eligible()), set(state.scenes)
+        ids = _list(scope.get("ids"), "scope.ids")
+        if not ids:
+            raise ValueError("event scope requires ids")
+        if scope["type"] == "characters":
+            if not set(ids) <= set(state.characters):
+                raise ValueError("event scope has unknown character")
+            return set(ids) & set(state.eligible()), {state.locations[name] for name in ids}
+        if not set(ids) <= set(state.scenes):
+            raise ValueError("event scope has unloaded scene")
+        return {name for name in state.eligible() if state.locations[name] in ids}, set(ids)
 
-    def _apply_resolution(self, state: ContextState, resolution: dict[str, Any], *, affected: list[str], dialogue_turn: int) -> ContextState:
-        if not isinstance(resolution, dict): raise ValueError("resolution 必须是对象")
-        trial = deepcopy(state)
+    def _make(self, state: ContextState, actions: dict[str, Any], checks: Any, events: Any) -> dict[str, Any] | None:
+        global_mode = state.timed()
+        people, scenes = (set(state.eligible()), set(state.scenes)) if global_mode else (set(), set())
+        causes: list[dict[str, Any]] = []
+        if events is not None and not isinstance(events, list):
+            raise ValueError("events must be an array")
+        for event in events or []:
+            if not isinstance(event, dict) or not str(event.get("type", "")).strip():
+                raise ValueError("event requires type")
+            event_people, event_scenes = self._scope(state, event.get("scope"))
+            causes.append(deepcopy(event))
+            if event.get("response_required", True):
+                people |= event_people
+                scenes |= event_scenes
+        if checks is not None and not isinstance(checks, list):
+            raise ValueError("checks must be an array")
+        for check in checks or []:
+            if not isinstance(check, dict):
+                raise ValueError("check must be an object")
+            actors = _list(check.get("actors"), "checks.actors")
+            if not set(actors) <= set(state.characters):
+                raise ValueError("check has unknown actor")
+            trigger = str(check.get("trigger", "declared"))
+            if trigger not in {"declared", "automatic"}:
+                raise ValueError("check trigger is invalid")
+            if trigger == "declared":
+                people |= set(actors) & set(state.eligible())
+        for character, action in actions.items():
+            if action["kind"] == "travel":
+                people.add(character)
+                scenes.add(state.locations[character])
+        if not people:
+            return None
+        prefix = "global" if global_mode else "beat"
+        suffix = str(state.timeline["tick"] + 1) if global_mode else datetime.now().strftime("%Y%m%d%H%M%S%f")
+        return {"id": f"{prefix}-{suffix}", "mode": "global" if global_mode else "scoped", "participants": sorted(people), "scenes": sorted(scenes), "declarations": {}, "checks": {}, "causes": causes}
+
+    @staticmethod
+    def _conflicts(state: ContextState, beat: dict[str, Any]) -> None:
+        if beat["mode"] == "global":
+            return
+        people, scenes = set(beat["participants"]), set(beat["scenes"])
+        for other in state.pending_beats.values():
+            if other.get("mode") == "global" or people & set(other.get("participants", [])) or scenes & set(other.get("scenes", [])):
+                raise ValueError("local synchronization overlaps a pending node; continue it or wait for a merge")
+
+    def _checks(self, rows: Any, old: dict[str, Any]) -> dict[str, Any]:
+        result = dict(old)
+        for row in rows or []:
+            ident = _name(row.get("id"), "check ID")
+            if ident not in result:
+                roll = _roll(row.get("dice", ""), row.get("target"), row.get("difficulty", "normal"), row.get("bonus", 0), row.get("penalty", 0))
+                roll.update(hidden=bool(row.get("hidden", False)), actors=_list(row.get("actors"), "checks.actors"), trigger=str(row.get("trigger", "declared")))
+                result[ident] = roll
+        return result
+
+    def _resolve(self, state: ContextState, beat: dict[str, Any], resolution: Any, turn: int) -> ContextState:
+        if not isinstance(resolution, dict):
+            raise ValueError("resolution must be an object")
+        next_state = deepcopy(state)
         outcomes = resolution.get("outcomes", {})
-        if not isinstance(outcomes, dict): raise ValueError("resolution.outcomes 必须是对象")
-        for character in outcomes:
-            if character not in affected: raise ValueError(f"结果包含未参与角色: {character}")
-        facts = resolution.get("facts", {})
-        if facts:
-            if not isinstance(facts, dict): raise ValueError("resolution.facts 必须是对象")
-            for key in ("known_clues", "unrevealed", "pending"):
-                change = facts.get(key, {})
-                if not change: continue
-                if not isinstance(change, dict): raise ValueError(f"facts.{key} 必须是对象")
-                current = set(trial.facts[key]); current.update(_values(change.get("add", []), f"facts.{key}.add")); current.difference_update(_values(change.get("remove", []), f"facts.{key}.remove")); trial.facts[key] = sorted(current, key=str.casefold)
-        changes = resolution.get("character_states", {})
-        if changes:
-            if not isinstance(changes, dict): raise ValueError("character_states 必须是对象")
-            if not set(changes).issubset(set(trial.characters)): raise ValueError("character_states 包含未知角色")
-            trial.character_states.update(changes)
-        before_scenes = set(trial.locations.values())
-        moves = resolution.get("moves", [])
-        if moves:
-            if not isinstance(moves, list): raise ValueError("moves 必须是数组")
-            moved: set[str] = set()
-            for move in moves:
-                if not isinstance(move, dict): raise ValueError("moves 每项必须是对象")
-                character, scene = _component(move.get("character"), "移动角色"), _component(move.get("scene"), "目标场景")
-                if character not in affected or character in moved: raise ValueError("移动必须且只能涉及本次参与角色")
-                self.resolve_scene(trial.module, scene, must_exist=True); moved.add(character); trial.locations[character] = scene
-                trial.scenes.setdefault(scene, {"phase": "exploration", "npcs": [], "summary": "", "rules": []})
-        scene_updates = resolution.get("scenes", {})
-        if scene_updates:
-            if not isinstance(scene_updates, dict): raise ValueError("scenes 必须是对象")
-            eligible = before_scenes | set(trial.locations.values())
-            for name, update in scene_updates.items():
-                scene = _component(name, "场景")
-                if scene not in eligible or not isinstance(update, dict): raise ValueError("场景更新无效")
-                current = trial.scenes.setdefault(scene, {"phase": "exploration", "npcs": [], "summary": "", "rules": []})
-                if "phase" in update: current["phase"] = phase(update["phase"])
-                if "npcs" in update: current["npcs"] = _values(update["npcs"], "场景 NPC")
-                if "rules" in update: current["rules"] = _values(update["rules"], "场景规则")
-                if "summary" in update: current["summary"] = str(update["summary"]).strip()
-        occupied = set(trial.locations.values())
-        for scene in list(trial.scenes):
+        if not isinstance(outcomes, dict) or not set(outcomes) <= set(beat["participants"]):
+            raise ValueError("outcomes do not belong to this node")
+        for key in ("known_clues", "unrevealed", "pending"):
+            changes = (resolution.get("facts") or {}).get(key, {})
+            if changes:
+                current = set(next_state.facts[key])
+                current.update(_list(changes.get("add"), key))
+                current.difference_update(_list(changes.get("remove"), key))
+                next_state.facts[key] = sorted(current)
+        if resolution.get("character_states"):
+            next_state.character_states.update(resolution["character_states"])
+        for character, value in (resolution.get("eligibility") or {}).items():
+            if character not in next_state.characters or not isinstance(value, dict):
+                raise ValueError("eligibility update is invalid")
+            next_state.eligibility[character] = {"can_act": bool(value.get("can_act", True)), "reason": str(value.get("reason", "")), "until_tick": value.get("until_tick")}
+        for scene, update in (resolution.get("scenes") or {}).items():
+            if scene not in next_state.scenes or not isinstance(update, dict):
+                raise ValueError("scene update is invalid")
+            if "phase" in update:
+                next_state.scenes[scene]["phase"] = phase(update["phase"])
+            for key in ("summary", "npcs", "rules"):
+                if key in update:
+                    next_state.scenes[scene][key] = str(update[key]) if key == "summary" else _list(update[key], key)
+        countdowns = resolution.get("countdowns") or {}
+        if not isinstance(countdowns, dict):
+            raise ValueError("countdowns must be an object")
+        for ident in _list(countdowns.get("remove"), "countdowns.remove"):
+            next_state.timeline["countdowns"].pop(ident, None)
+        for ident, value in (countdowns.get("set") or {}).items():
+            if not isinstance(value, dict) or int(value.get("remaining", 0)) < 1:
+                raise ValueError("countdown needs positive remaining")
+            self._scope(next_state, value.get("scope"))
+            next_state.timeline["countdowns"][_name(ident, "countdown ID")] = {"remaining": int(value["remaining"]), "scope": deepcopy(value["scope"])}
+        for character, action in beat["declarations"].items():
+            if action["kind"] != "travel":
+                continue
+            previous = next_state.transits.get(character, {})
+            destination = str(action["travel"].get("to") or previous.get("to") or "")
+            required = int(action["travel"].get("required_progress") or previous.get("required") or 1)
+            progress = int(previous.get("progress", 0)) + (1 if beat["mode"] == "global" else int((resolution.get("travel_progress") or {}).get(character, required)))
+            if not destination or required < 1:
+                raise ValueError("travel is invalid")
+            if progress >= required:
+                next_state.locations[character] = destination
+                next_state.transits.pop(character, None)
+                next_state.scenes.setdefault(destination, {"phase": "exploration", "npcs": [], "summary": "", "rules": []})
+            else:
+                next_state.transits[character] = {"from": next_state.locations[character], "to": destination, "progress": progress, "required": required}
+        moves = resolution.get("moves") or {}
+        if not isinstance(moves, dict):
+            raise ValueError("moves must be a character-to-scene object")
+        for character, destination in moves.items():
+            if character not in next_state.characters:
+                raise ValueError("move has unknown character")
+            self.resolve_scene(next_state.module, destination)
+            next_state.locations[character] = destination
+            next_state.transits.pop(character, None)
+            next_state.scenes.setdefault(destination, {"phase": "exploration", "npcs": [], "summary": "", "rules": []})
+        if beat["mode"] == "global":
+            next_state.timeline["tick"] += 1
+            for ident, value in list(next_state.timeline["countdowns"].items()):
+                value["remaining"] = int(value.get("remaining", 1)) - 1
+                if value["remaining"] <= 0:
+                    del next_state.timeline["countdowns"][ident]
+        next_state.pending_beats.pop(beat["id"], None)
+        next_state.recent_beats = (next_state.recent_beats + [{"id": beat["id"], "mode": beat["mode"], "actions": beat["declarations"], "checks": beat["checks"], "outcomes": outcomes}])[-8:]
+        next_state.dialogue["committed_turn"] = max(next_state.dialogue["committed_turn"], turn)
+        occupied = set(next_state.locations.values()) | {transit["to"] for transit in next_state.transits.values()}
+        for scene in list(next_state.scenes):
             if scene not in occupied:
-                summary = trial.scenes[scene].get("summary", "")
-                if summary: trial.scene_history[scene] = summary
-                del trial.scenes[scene]
-        trial.pending_beat = None
-        trial.last_beat = {"kind": state.pending_beat.get("kind") if state.pending_beat else "free", "actions": state.pending_beat.get("declarations", {}) if state.pending_beat else {}, "checks": state.pending_beat.get("checks", {}) if state.pending_beat else {}, "outcomes": outcomes}
-        trial.dialogue["committed_turn"] = max(trial.dialogue["committed_turn"], dialogue_turn)
-        return trial.normalized()
+                if next_state.scenes[scene]["summary"]:
+                    next_state.scene_history[scene] = next_state.scenes[scene]["summary"]
+                del next_state.scenes[scene]
+        return next_state.normalized()
 
-    def play(self, *, beat: dict[str, Any] | None = None, actions: list[dict[str, Any]] | None = None, checks: list[dict[str, Any]] | None = None, resolution: dict[str, Any] | None = None, dialogue_turn: int = 0) -> dict[str, Any]:
+    def play(self, target_beat_id: str | None = None, actions: Any = None, checks: Any = None, events: Any = None, resolution: Any = None, dialogue_turn: int = 0) -> dict[str, Any]:
         with self._lock:
             state = self.require_active()
-            beat = beat or {}
-            requested_kind = str(
-                beat.get("kind", state.pending_beat.get("kind") if state.pending_beat else "free")
-            ).strip().lower()
-            if requested_kind not in BEAT_KINDS: raise ValueError("未知 beat.kind")
-            declared = self._validate_actions(state, actions or [])
-            if state.pending_beat:
-                pending = deepcopy(state.pending_beat)
-                if requested_kind != pending["kind"]: raise ValueError("已有待处理节点；请继续同一节点")
+            state.recover_eligibility()
+            actions_map = self._actions(state, actions)
+            global_beat = next((beat for beat in state.pending_beats.values() if beat.get("mode") == "global"), None)
+            if global_beat:
+                beat = deepcopy(global_beat)
+            elif target_beat_id:
+                beat = deepcopy(state.pending_beats.get(target_beat_id) or {})
+                if not beat:
+                    raise ValueError("target_beat_id does not exist")
             else:
-                participants = _values(beat.get("participants", []), "participants")
-                if requested_kind == "free": participants = list(declared)
-                elif not participants: raise ValueError("关键节点必须明确 participants")
-                if not set(participants).issubset(set(state.characters)): raise ValueError("participants 包含未知角色")
-                pending = {"id": f"beat-{datetime.now():%Y%m%d%H%M%S%f}", "kind": requested_kind, "participants": participants, "declarations": {}, "checks": {}}
-            for character, action in declared.items():
-                if character not in pending["participants"]: raise ValueError(f"角色不属于本节点: {character}")
-                pending["declarations"][character] = action
-            pending["checks"] = self._validate_checks(checks or [], pending.get("checks", {}))
-            missing = [name for name in pending["participants"] if name not in pending["declarations"]]
-            state.pending_beat = pending
+                beat = self._make(state, actions_map, checks, events)
+                if beat and beat["mode"] == "global":
+                    for pending in state.pending_beats.values():
+                        beat["participants"] = sorted(set(beat["participants"]) | set(pending["participants"]))
+                        beat["declarations"].update(pending["declarations"])
+                        beat["checks"].update(pending["checks"])
+                    state.pending_beats = {}
+                elif beat:
+                    self._conflicts(state, beat)
+            if not beat:
+                beat = {"id": f"free-{datetime.now():%f}", "mode": "free", "participants": list(actions_map), "scenes": [], "declarations": {}, "checks": {}, "causes": []}
+            for character, action in actions_map.items():
+                if beat["mode"] != "free" and character not in beat["participants"]:
+                    raise ValueError("character does not belong to current synchronization node")
+                beat["declarations"][character] = action
+            beat["checks"] = self._checks(checks, beat["checks"])
+            missing = [character for character in beat["participants"] if character not in beat["declarations"]]
             if missing:
+                state.pending_beats[beat["id"]] = beat
                 self.save(state)
-                return {"status": "waiting_for", "beat": {"id": pending["id"], "kind": pending["kind"]}, "waiting_for": missing}
-            if pending["checks"] and resolution is None:
+                return {"status": "waiting_for", "beat_id": beat["id"], "waiting_for": missing}
+            if beat["checks"] and resolution is None:
+                state.pending_beats[beat["id"]] = beat
                 self.save(state)
-                return {"status": "needs_resolution", "beat": {"id": pending["id"], "kind": pending["kind"]}, "checks": pending["checks"]}
-            if requested_kind != "free" and resolution is None:
+                return {"status": "needs_resolution", "beat_id": beat["id"], "checks": beat["checks"]}
+            if beat["mode"] != "free" and resolution is None:
+                state.pending_beats[beat["id"]] = beat
                 self.save(state)
-                return {"status": "ready_for_resolution", "beat": {"id": pending["id"], "kind": pending["kind"]}, "checks": pending["checks"]}
-            resolved = self._apply_resolution(state, resolution or {"outcomes": {}}, affected=pending["participants"], dialogue_turn=dialogue_turn)
-            self.save(resolved)
-            return {"status": "resolved", "state": resolved.to_dict(), "last_beat": resolved.last_beat}
+                return {"status": "ready_for_resolution", "beat_id": beat["id"]}
+            state = self._resolve(state, beat, resolution or {"outcomes": {}}, dialogue_turn)
+            self.save(state)
+            return {"status": "resolved", "state": state.to_dict(), "recent_beat": state.recent_beats[-1]}
 
-    def session(self, *, operation: str, label: str = "", close: bool = False, save_id: str = "", confirm: bool = False, dialogue_turn: int = 0, dialogue_session_id: str = "") -> dict[str, Any]:
+    def session(self, operation: str, label: str = "", close: bool = False, save_id: str = "", confirm: bool = False, dialogue_turn: int = 0, dialogue_session_id: str = "") -> dict[str, Any]:
         with self._lock:
-            operation = str(operation).strip().lower()
             if operation == "save":
-                state = self.require_active(); state.dialogue["committed_turn"] = max(state.dialogue["committed_turn"], dialogue_turn); state.dialogue["session_id"] = dialogue_session_id or state.dialogue["session_id"]
-                now = datetime.now().astimezone(); base = f"save-{now:%Y%m%d-%H%M%S}"; save = base; serial = 2
-                while (self.sessions_dir / save).exists(): save = f"{base}-{serial}"; serial += 1
-                destination = self.sessions_dir / save; temporary = Path(tempfile.mkdtemp(prefix=".save.", dir=self.sessions_dir if self.sessions_dir.exists() else self.saves_dir))
+                state = self.require_active()
+                state.dialogue["committed_turn"] = max(state.dialogue["committed_turn"], dialogue_turn)
+                now = datetime.now().astimezone()
+                base, save_name, suffix = f"save-{now:%Y%m%d-%H%M%S}", "", 2
+                save_name = base
+                while (self.sessions_dir / save_name).exists():
+                    save_name, suffix = f"{base}-{suffix}", suffix + 1
+                self.sessions_dir.mkdir(parents=True, exist_ok=True)
+                temporary = Path(tempfile.mkdtemp(dir=self.sessions_dir, prefix=".save."))
+                destination = self.sessions_dir / save_name
                 try:
-                    _write_json(temporary / "manifest.json", {"schema_version": 2, "id": save, "label": str(label).strip() or f"{state.module} {now:%Y-%m-%d %H:%M}", "saved_at": now.isoformat(timespec="seconds")})
-                    _write_json(temporary / "context_state.json", state.to_dict()); destination.parent.mkdir(parents=True, exist_ok=True); os.replace(temporary, destination)
+                    _write(temporary / "manifest.json", {"schema_version": 3, "id": save_name, "label": label or f"{state.module} {now:%Y-%m-%d %H:%M}", "saved_at": now.isoformat(timespec="seconds")})
+                    _write(temporary / "context_state.json", state.to_dict())
+                    os.replace(temporary, destination)
                 finally:
-                    if temporary.exists(): shutil.rmtree(temporary)
-                if close: self.state_path.unlink(missing_ok=True); self.preparation_path.unlink(missing_ok=True)
-                return {"id": save, "closed": bool(close), "pending_beat": state.pending_beat is not None}
+                    if temporary.exists():
+                        shutil.rmtree(temporary)
+                if close:
+                    self.state_path.unlink(missing_ok=True)
+                    self.preparation_path.unlink(missing_ok=True)
+                return {"id": save_name, "closed": bool(close), "pending_beats": list(state.pending_beats)}
             if operation == "resume":
-                if self.load_active() is not None: raise ValueError("已有活动跑团，拒绝覆盖")
-                directory = self.sessions_dir / _component(save_id, "存档 ID")
-                state = ContextState.from_dict(json.loads((directory / "context_state.json").read_text(encoding="utf-8")))
-                state.dialogue = {"session_id": dialogue_session_id, "floor_turn": dialogue_turn, "committed_turn": dialogue_turn}; self.save(state)
+                if self.load_active():
+                    raise ValueError("an active session already exists")
+                path = self.sessions_dir / _name(save_id, "save ID") / "context_state.json"
+                state = ContextState.from_dict(json.loads(path.read_text(encoding="utf-8")))
+                state.dialogue = {"session_id": dialogue_session_id, "floor_turn": dialogue_turn, "committed_turn": dialogue_turn}
+                self.save(state)
                 return {"lifecycle": "active", "state": state.to_dict()}
             if operation == "discard":
-                if not confirm: raise ValueError("discard 需要 confirm=true")
-                had_active, had_prep = self.state_path.exists(), self.preparation_path.exists(); self.state_path.unlink(missing_ok=True); self.preparation_path.unlink(missing_ok=True)
-                return {"lifecycle": "idle", "discarded_active": had_active, "discarded_preparation": had_prep}
-            raise ValueError("operation 必须是 save、resume 或 discard")
+                if not confirm:
+                    raise ValueError("discard requires confirm=true")
+                active, preparation = self.state_path.exists(), self.preparation_path.exists()
+                self.state_path.unlink(missing_ok=True)
+                self.preparation_path.unlink(missing_ok=True)
+                return {"lifecycle": "idle", "discarded_active": active, "discarded_preparation": preparation}
+            raise ValueError("operation must be save, resume, or discard")

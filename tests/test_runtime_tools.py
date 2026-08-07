@@ -86,13 +86,13 @@ class DoctorTests(unittest.TestCase):
 
 
 class SessionStateTests(unittest.TestCase):
-    def test_status_is_read_only_and_understands_v2(self):
+    def test_status_is_read_only_and_understands_v3(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             self.assertEqual(session_state.status(root)["lifecycle"], "idle")
             path = root / "saves" / "context_state.json"
             path.parent.mkdir(parents=True)
-            path.write_text('{"schema_version": 2, "module": "示例", "characters": ["甲"]}', encoding="utf-8")
+            path.write_text('{"schema_version": 3, "module": "示例", "characters": ["甲"], "pending_beats": {}, "timeline": {"tick": 0}}', encoding="utf-8")
             value = session_state.status(root)
             self.assertEqual(value["lifecycle"], "active")
             self.assertEqual(value["characters"], ["甲"])

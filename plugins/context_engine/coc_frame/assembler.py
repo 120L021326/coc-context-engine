@@ -140,9 +140,12 @@ class FrameAssembler:
         remaining = max(0, usable - fixed_cost) if budget_limited else self.dialogue_summary_chars + self.dialogue_recent_chars
         window = build_dialogue_window(conversation_messages, incoming_text=incoming, dialogue_floor_turn=floor, last_committed_turn=committed, recent_messages=self.recent_messages, summary_chars=min(self.dialogue_summary_chars, remaining // 3), recent_chars=min(self.dialogue_recent_chars, remaining))
         pending_hint = ""
-        if isinstance(volatile_state, dict) and volatile_state.get("pending_beat"):
-            pending = volatile_state["pending_beat"]; missing = [name for name in pending.get("participants", []) if name not in pending.get("declarations", {})]
-            pending_hint = f"\n===== SYNCHRONIZATION =====\nkind={pending.get('kind')}; waiting_for={missing}; use coc_context_play only.\n"
+        if active:
+            waits = []
+            for beat_id, pending in active.pending_beats.items():
+                missing = [name for name in pending.get("participants", []) if name not in pending.get("declarations", {})]
+                waits.append({"id": beat_id, "mode": pending.get("mode"), "waiting_for": missing, "scenes": pending.get("scenes", [])})
+            pending_hint = "\n===== TIME AND SYNCHRONIZATION =====\n" + json.dumps({"timeline": active.timeline, "eligibility": active.eligibility, "transits": active.transits, "pending_beats": waits}, ensure_ascii=False, sort_keys=True) + "\nUse coc_context_play only; submit semantic actions/events, never participants.\n"
         volatile = "\n===== STRUCTURED STATE =====\n" + json.dumps(volatile_state, ensure_ascii=False, indent=2, sort_keys=True) + pending_hint + "\n===== CURRENT TURN TOOL TRACE =====\n" + (current_turn_tool_trace(request_messages, incoming) or "(none)") + "\n===== COMPACTED OLDER DIALOGUE =====\n" + (window.summary or "(none)") + "\n===== RECENT DIALOGUE =====\n" + (window.recent or "(none)") + "\n===== CURRENT PLAYER INPUT =====\n" + incoming
         messages = fixed + [{"role": "user", "content": self._message("volatile", volatile)}]
         estimated = _token_estimate(messages)

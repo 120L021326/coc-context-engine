@@ -1,4 +1,4 @@
-"""Rule routing for v2: phase and explicit scene rules decide the stable route."""
+"""Rule routing for v3: phase and explicit scene rules decide the stable route."""
 
 from __future__ import annotations
 
