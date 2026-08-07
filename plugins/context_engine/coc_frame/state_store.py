@@ -108,6 +108,22 @@ class StateStore:
         self.resolve_scene(module, value["entry_scene"])
         return value
 
+    def _travel_allowed(self, state: ContextState, character: str, destination: str) -> None:
+        """Validate optional guide-declared exits; guides without metadata stay compatible."""
+        transitions = self.load_manifest(state.module).get("transitions")
+        if transitions is None:
+            return
+        if not isinstance(transitions, list):
+            raise ValueError("manifest.transitions must be an array")
+        source = state.locations[character]
+        matches = [item for item in transitions if isinstance(item, dict) and item.get("from") == source and item.get("to") == destination]
+        if not matches:
+            raise ValueError(f"guide has no declared exit from {source} to {destination}")
+        required = set(_list(matches[0].get("requires_facts"), "transition.requires_facts"))
+        missing = required.difference(state.facts["known_clues"])
+        if missing:
+            raise ValueError("travel exit requirements are not met: " + ", ".join(sorted(missing)))
+
     def character_core_path(self, name: str) -> Path:
         name = _name(name, "character")
         flat = self.saves_dir / "characters" / f"{name}.md"
@@ -223,7 +239,9 @@ class StateStore:
             if kind == "travel":
                 if not isinstance(travel, dict) or not travel.get("to"):
                     raise ValueError("travel requires travel.to")
-                self.resolve_scene(state.module, _name(travel["to"], "travel destination"))
+                destination = _name(travel["to"], "travel destination")
+                self.resolve_scene(state.module, destination)
+                self._travel_allowed(state, character, destination)
             result[character] = {"kind": kind, "intent": intent, "spoken": str(row.get("spoken", "")).strip(), "travel": travel}
         return result
 

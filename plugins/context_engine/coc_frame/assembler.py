@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .dialogue import build_dialogue_window, content_text, current_turn_tool_trace
+from .dialogue import build_dialogue_window, content_text, current_turn_contract
 from .model import ContextState, PreparationState
 from .routing import rule_path, select_rule_bundles
 from .state_store import StateStore
@@ -146,7 +146,8 @@ class FrameAssembler:
                 missing = [name for name in pending.get("participants", []) if name not in pending.get("declarations", {})]
                 waits.append({"id": beat_id, "mode": pending.get("mode"), "waiting_for": missing, "scenes": pending.get("scenes", [])})
             pending_hint = "\n===== TIME AND SYNCHRONIZATION =====\n" + json.dumps({"timeline": active.timeline, "eligibility": active.eligibility, "transits": active.transits, "pending_beats": waits}, ensure_ascii=False, sort_keys=True) + "\nUse coc_context_play only; submit semantic actions/events, never participants.\n"
-        volatile = "\n===== STRUCTURED STATE =====\n" + json.dumps(volatile_state, ensure_ascii=False, indent=2, sort_keys=True) + pending_hint + "\n===== CURRENT TURN TOOL TRACE =====\n" + (current_turn_tool_trace(request_messages, incoming) or "(none)") + "\n===== COMPACTED OLDER DIALOGUE =====\n" + (window.summary or "(none)") + "\n===== RECENT DIALOGUE =====\n" + (window.recent or "(none)") + "\n===== CURRENT PLAYER INPUT =====\n" + incoming
+        contract = current_turn_contract(request_messages, incoming)
+        volatile = "\n===== TURN CONTRACT =====\n" + json.dumps(contract, ensure_ascii=False, sort_keys=True) + "\n===== STRUCTURED STATE =====\n" + json.dumps(volatile_state, ensure_ascii=False, indent=2, sort_keys=True) + pending_hint + "\n===== COMPACTED OLDER DIALOGUE =====\n" + (window.summary or "(none)") + "\n===== RECENT DIALOGUE =====\n" + (window.recent or "(none)") + "\n===== CURRENT PLAYER INPUT =====\n" + incoming
         messages = fixed + [{"role": "user", "content": self._message("volatile", volatile)}]
         estimated = _token_estimate(messages)
         if budget_limited and estimated > usable: raise ContextBudgetError("在不截断权威资料和未提交对话的前提下，动态帧超出预算")

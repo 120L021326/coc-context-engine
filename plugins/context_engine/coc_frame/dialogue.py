@@ -187,3 +187,39 @@ def current_turn_tool_trace(
             lines.append(f"ASSISTANT PARTIAL:\n{content_text(message.get('content'))}")
     trace = "\n\n".join(lines)
     return normalized_excerpt(trace, max_chars) if trace else ""
+
+
+def current_turn_contract(request_messages: list[dict[str, Any]] | None, incoming_text: str) -> dict[str, Any]:
+    """Return the single allowed next step, rather than asking the model to parse a raw trace."""
+    messages = request_messages or []
+    boundary = -1
+    for index, message in enumerate(messages):
+        if message.get("role") == "user" and content_text(message.get("content")) == incoming_text:
+            boundary = index
+    tail = messages[boundary + 1 :] if boundary >= 0 else []
+    tool_result: dict[str, Any] | None = None
+    for message in reversed(tail):
+        if message.get("role") != "tool":
+            continue
+        try:
+            value = json.loads(content_text(message.get("content")))
+        except json.JSONDecodeError:
+            continue
+        if isinstance(value, dict):
+            tool_result = value
+            break
+    if not tool_result:
+        return {"mode": "decide_and_commit", "instruction": "Read the loaded guide once. For deterministic actions make one coc_context_play with actions+resolution; for checks make one roll call."}
+    if not tool_result.get("ok"):
+        return {"mode": "repair_tool_call", "instruction": "Correct only the reported context-tool error, then call coc_context_play once.", "error": tool_result.get("error", "unknown tool error")}
+    result = tool_result.get("result") or {}
+    status = result.get("status")
+    if status == "waiting_for":
+        return {"mode": "collect_actions", "instruction": "Ask only the listed characters for an action or explicit pass. Do not narrate resolution or call other tools.", "waiting_for": result.get("waiting_for", [])}
+    if status in {"needs_resolution", "ready_for_resolution"}:
+        return {"mode": "commit_resolution", "instruction": "Make exactly one coc_context_play with target_beat_id and the supplied resolution_hint. Do not inspect files or call other tools.", "beat_id": result.get("beat_id"), "resolution_hint": result.get("resolution_hint", {})}
+    if status == "resolved":
+        beat = result.get("recent_beat") or {}
+        arrivals = {character: action.get("travel", {}).get("to") for character, action in (beat.get("actions") or {}).items() if action.get("kind") == "travel"}
+        return {"mode": "narrate_committed", "instruction": "Narrate only the already committed outcomes. Do not call coc_context_play again. For an arrival, use the newly loaded destination scene guide; do not invent or pre-resolve its next action.", "outcomes": beat.get("outcomes", {}), "arrivals": arrivals}
+    return {"mode": "continue", "instruction": "Follow the latest coc_context_play result without reading files or parsing prior tool calls."}

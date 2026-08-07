@@ -13,6 +13,7 @@ from coc_frame import register
 from coc_frame.engine import CocFrameEngine
 from coc_frame.model import ContextState
 from coc_frame.state_store import StateStore
+from coc_frame.dialogue import current_turn_contract
 
 
 class Fixture(unittest.TestCase):
@@ -95,6 +96,19 @@ class ContextV3Tests(Fixture):
         incoming = {"role": "user", "content": "begin"}
         frame = self.engine.select_context([incoming], conversation_messages=[], incoming_message=incoming, budget_tokens=100000)
         self.assertIn("RUNTIME", frame[0]["content"])
+        self.assertIn("TURN CONTRACT", frame[-1]["content"])
+        self.assertNotIn("CURRENT TURN TOOL TRACE", frame[-1]["content"])
+
+    def test_resolved_tool_result_becomes_a_narrate_only_turn_contract(self):
+        incoming = "ming travels"
+        result = {"ok": True, "result": {"status": "resolved", "recent_beat": {"actions": {"ming": {"kind": "travel", "travel": {"to": "b.md"}}}, "outcomes": {"ming": "arrives"}}}}
+        messages = [
+            {"role": "user", "content": incoming},
+            {"role": "tool", "name": "coc_context_play", "content": json.dumps(result)},
+        ]
+        contract = current_turn_contract(messages, incoming)
+        self.assertEqual(contract["mode"], "narrate_committed")
+        self.assertEqual(contract["arrivals"], {"ming": "b.md"})
 
     def test_action_only_is_not_silently_resolved_without_structured_result(self):
         self.start()
@@ -168,6 +182,16 @@ class ContextV3Tests(Fixture):
         second = self.call("coc_context_play", {"actions": [{"character": "ming", "kind": "travel", "intent": "keep running", "travel": {"to": "b.md"}}, {"character": "hong", "kind": "pass"}], "resolution": {"outcomes": {"ming": "arrives", "hong": "waits"}}})
         self.assertEqual(second["result"]["state"]["locations"]["ming"], "b.md")
         self.assertNotIn("ming", second["result"]["state"]["transits"])
+
+    def test_optional_manifest_exit_requires_its_declared_fact(self):
+        manifest = {"schema_version": 1, "id": "demo", "title": "Demo", "player_summary": "safe", "entry_scene": "a.md", "transitions": [{"from": "a.md", "to": "b.md", "requires_facts": ["key"]}]}
+        (self.guide / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+        self.start()
+        blocked = self.call("coc_context_play", {"actions": [{"character": "ming", "kind": "travel", "intent": "go", "travel": {"to": "b.md"}}], "resolution": {"outcomes": {"ming": "goes"}}})
+        self.assertFalse(blocked["ok"])
+        state = self.store.load_active(); state.facts["known_clues"] = ["key"]; self.store.save(state)
+        allowed = self.call("coc_context_play", {"actions": [{"character": "ming", "kind": "travel", "intent": "go", "travel": {"to": "b.md"}}], "resolution": {"outcomes": {"ming": "arrives"}}})
+        self.assertEqual(allowed["result"]["state"]["locations"]["ming"], "b.md")
 
     def test_save_resume_keeps_multiple_pending_beats_and_schema_is_v3(self):
         self.state(locations={"ming": "a.md", "hong": "b.md"})
