@@ -29,10 +29,17 @@ class CocFrameEngine(ContextEngine):
         self._explicit_root = Path(coc_root).resolve() if coc_root else None
         self._assemblers: dict[Path, FrameAssembler] = {}; self._lock = threading.RLock(); self._session_id = ""
         self._last_canonical_signature = self._last_route_signature = ""; self._last_sources: tuple[str, ...] = (); self._last_observed_turn = 0
+        self.last_prompt_tokens = self.last_completion_tokens = self.last_total_tokens = 0
+        self.threshold_tokens = self.context_length = self.compression_count = 0
 
     @property
     def name(self) -> str: return "coc_frame"
     def is_available(self) -> bool: return True
+    def update_from_response(self, usage: dict[str, Any]) -> None:
+        """Required ContextEngine lifecycle hook; selection itself is stateless per request."""
+        self.last_prompt_tokens = int(usage.get("input_tokens", usage.get("prompt_tokens", 0)) or 0)
+        self.last_completion_tokens = int(usage.get("output_tokens", usage.get("completion_tokens", 0)) or 0)
+        self.last_total_tokens = int(usage.get("total_tokens", self.last_prompt_tokens + self.last_completion_tokens) or 0)
     def _assembler(self) -> FrameAssembler:
         root = resolve_coc_root(self._explicit_root)
         with self._lock:
