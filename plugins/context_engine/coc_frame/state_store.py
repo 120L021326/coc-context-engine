@@ -424,10 +424,10 @@ class StateStore:
                 state.pending_beats[beat["id"]] = beat
                 self.save(state)
                 return {"status": "needs_resolution", "beat_id": beat["id"], "checks": beat["checks"], "resolution_hint": {"outcomes": {character: "structured outcome for every submitted action" for character in beat["declarations"]}}}
-            if beat["mode"] != "free" and resolution is None:
+            if resolution is None:
                 state.pending_beats[beat["id"]] = beat
                 self.save(state)
-                return {"status": "ready_for_resolution", "beat_id": beat["id"], "resolution_hint": {"outcomes": {character: "structured outcome for every submitted action" for character in beat["declarations"]}}}
+                return {"status": "ready_for_resolution", "beat_id": beat["id"], "resolution_hint": {"outcomes": {character: "structured outcome for every submitted action" for character in beat["declarations"]}, "facts": {"known_clues": {"add": ["only facts actually revealed to players"]}}}}
             state = self._resolve(state, beat, resolution or {"outcomes": {}}, dialogue_turn)
             self.save(state)
             return {"status": "resolved", "state": state.to_dict(), "recent_beat": state.recent_beats[-1]}

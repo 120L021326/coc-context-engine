@@ -87,6 +87,12 @@ class ContextV3Tests(Fixture):
         self.assertEqual(result["result"]["status"], "resolved")
         self.assertEqual(self.store.load_active().pending_beats, {})
 
+    def test_action_only_is_not_silently_resolved_without_structured_result(self):
+        self.start()
+        result = self.call("coc_context_play", {"actions": [{"character": "ming", "kind": "act", "intent": "search"}]})
+        self.assertEqual(result["result"]["status"], "ready_for_resolution")
+        self.assertIn("ming", result["result"]["resolution_hint"]["outcomes"])
+
     def test_independent_action_can_share_the_first_check_call(self):
         self.start(("ming", "hong"))
         first = self.call("coc_context_play", {"actions": [{"character": "hong", "kind": "act", "intent": "read schedule"}, {"character": "ming", "kind": "act", "intent": "read register"}], "checks": [{"id": "register", "dice": "1d100", "actors": ["ming"], "trigger": "declared", "target": 60}]})
