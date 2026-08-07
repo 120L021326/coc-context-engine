@@ -87,6 +87,14 @@ class ContextV3Tests(Fixture):
         self.assertEqual(result["result"]["status"], "resolved")
         self.assertEqual(self.store.load_active().pending_beats, {})
 
+    def test_independent_action_can_share_the_first_check_call(self):
+        self.start(("ming", "hong"))
+        first = self.call("coc_context_play", {"actions": [{"character": "hong", "kind": "act", "intent": "read schedule"}, {"character": "ming", "kind": "act", "intent": "read register"}], "checks": [{"id": "register", "dice": "1d100", "actors": ["ming"], "trigger": "declared", "target": 60}]})
+        self.assertEqual(first["result"]["status"], "needs_resolution")
+        self.assertEqual(set(first["result"]["resolution_hint"]["outcomes"]), {"ming", "hong"})
+        done = self.call("coc_context_play", {"target_beat_id": first["result"]["beat_id"], "resolution": {"outcomes": {"ming": "finds a name", "hong": "finds an old shift"}}})
+        self.assertEqual(done["result"]["status"], "resolved")
+
     def test_scene_scoped_event_derives_only_affected_characters(self):
         self.state(locations={"ming": "a.md", "hong": "b.md", "arthur": "b.md"})
         result = self.call("coc_context_play", {"events": [{"type": "collapsing-floor", "scope": {"type": "scenes", "ids": ["b.md"]}, "response_required": True}], "actions": [{"character": "hong", "kind": "act", "intent": "dodge"}]})

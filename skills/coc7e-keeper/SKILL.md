@@ -9,7 +9,7 @@ description: 使用 CoC Context Engine v3 主持《克苏鲁的呼唤》第七�
 
 只使用四个工具：`coc_context_catalog`（闲置阶段列目录）、`coc_context_setup`（选择模组和角色并开局）、`coc_context_play`（唯一游戏状态入口）、`coc_context_session`（保存、恢复、丢弃）。
 
-调用 `play` 时只提交剧情语义：角色的 `act`、`pass` 或 `travel` 动作；检定的 actors/trigger；事件的 type 与明确 scope；以及结算结果。绝不提交 `beat`、节点类型或参与者名单：引擎从场景阶段、位置、行动资格和影响范围自行推导。
+调用 `play` 时只提交剧情语义：角色的 `act`、`pass` 或 `travel` 动作；检定的 actors/trigger；事件的 type 与明确 scope；以及结算结果。首次调用可把不影响检定的普通 `act` 与检定一起提交；它不会扩大等待名单，后续 resolution 的 outcomes 可以同时写这些角色。绝不提交 `beat`、节点类型或参与者名单：引擎从场景阶段、位置、行动资格和影响范围自行推导。
 
 | 情形 | Keeper 提交 | 引擎行为 |
 |---|---|---|
@@ -20,4 +20,4 @@ description: 使用 CoC Context Engine v3 主持《克苏鲁的呼唤》第七�
 
 事件必须有 `scope`：`characters`、`scenes` 或 `global`。群体行动必须把每名角色单独写入 `actions`；“大家/我们”但没有姓名时应请玩家澄清。不会行动的角色必须显式 `pass`，不得超时自动代打。收到 `waiting_for` 只征集列出的角色；收到 `needs_resolution` 或 `ready_for_resolution` 再提交一次 resolution。
 
-骰点由 `play` 产生和保存，同一 check ID 永不重掷。保留玩家写出的台词；可补充不改变决定、承诺或知识边界的短促反应。按场景写连续叙事，避免逐角色报告；分场角色绝不共享感知或未传递的情报。
+骰点由 `play` 产生和保存，同一 check ID 永不重掷。`needs_resolution` 或 `ready_for_resolution` 已包含 `resolution_hint`：直接用其 beat ID 和 `{outcomes:{角色:"结果"}}` 进行一次后续调用，绝不搜索代码、读取文件或调用无关工具。保留玩家写出的台词；可补充不改变决定、承诺或知识边界的短促反应。按场景写连续叙事，避免逐角色报告；分场角色绝不共享感知或未传递的情报。

@@ -304,8 +304,9 @@ class StateStore:
             raise ValueError("resolution must be an object")
         next_state = deepcopy(state)
         outcomes = resolution.get("outcomes", {})
-        if not isinstance(outcomes, dict) or not set(outcomes) <= set(beat["participants"]):
-            raise ValueError("outcomes do not belong to this node")
+        allowed_outcomes = set(beat["participants"]) | set(beat["declarations"])
+        if not isinstance(outcomes, dict) or not set(outcomes) <= allowed_outcomes:
+            raise ValueError("outcomes do not belong to this node or its submitted independent actions")
         for key in ("known_clues", "unrevealed", "pending"):
             changes = (resolution.get("facts") or {}).get(key, {})
             if changes:
@@ -385,6 +386,7 @@ class StateStore:
             state.recover_eligibility()
             actions_map = self._actions(state, actions)
             global_beat = next((beat for beat in state.pending_beats.values() if beat.get("mode") == "global"), None)
+            created = False
             if global_beat:
                 beat = deepcopy(global_beat)
             elif target_beat_id:
@@ -393,6 +395,7 @@ class StateStore:
                     raise ValueError("target_beat_id does not exist")
             else:
                 beat = self._make(state, actions_map, checks, events)
+                created = beat is not None
                 if beat and beat["mode"] == "global":
                     for pending in state.pending_beats.values():
                         beat["participants"] = sorted(set(beat["participants"]) | set(pending["participants"]))
@@ -405,7 +408,11 @@ class StateStore:
                 beat = {"id": f"free-{datetime.now():%f}", "mode": "free", "participants": list(actions_map), "scenes": [], "declarations": {}, "checks": {}, "causes": []}
             for character, action in actions_map.items():
                 if beat["mode"] != "free" and character not in beat["participants"]:
-                    raise ValueError("character does not belong to current synchronization node")
+                    # A first request may atomically include a separate, ordinary
+                    # action beside a check/event node. It never changes whom the
+                    # node waits for; it is merely resolved in the same response.
+                    if not created or action["kind"] != "act":
+                        raise ValueError("character does not belong to current synchronization node")
                 beat["declarations"][character] = action
             beat["checks"] = self._checks(checks, beat["checks"])
             missing = [character for character in beat["participants"] if character not in beat["declarations"]]
@@ -416,11 +423,11 @@ class StateStore:
             if beat["checks"] and resolution is None:
                 state.pending_beats[beat["id"]] = beat
                 self.save(state)
-                return {"status": "needs_resolution", "beat_id": beat["id"], "checks": beat["checks"]}
+                return {"status": "needs_resolution", "beat_id": beat["id"], "checks": beat["checks"], "resolution_hint": {"outcomes": {character: "structured outcome for every submitted action" for character in beat["declarations"]}}}
             if beat["mode"] != "free" and resolution is None:
                 state.pending_beats[beat["id"]] = beat
                 self.save(state)
-                return {"status": "ready_for_resolution", "beat_id": beat["id"]}
+                return {"status": "ready_for_resolution", "beat_id": beat["id"], "resolution_hint": {"outcomes": {character: "structured outcome for every submitted action" for character in beat["declarations"]}}}
             state = self._resolve(state, beat, resolution or {"outcomes": {}}, dialogue_turn)
             self.save(state)
             return {"status": "resolved", "state": state.to_dict(), "recent_beat": state.recent_beats[-1]}
