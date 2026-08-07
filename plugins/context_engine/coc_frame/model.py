@@ -1,4 +1,4 @@
-"""Data model for the CoC context router."""
+"""Small, single-source data model for CoC Context Engine v2."""
 
 from __future__ import annotations
 
@@ -6,329 +6,137 @@ from dataclasses import asdict, dataclass, field
 from typing import Any
 
 
-PHASES = {
-    "exploration",
-    "combat",
-    "sanity",
-    "chase",
-    "healing",
-    "character_creation",
-    "endgame",
-}
-
-PLAY_MODES = {"solo", "multiplayer"}
-ACTION_STATUSES = {"collecting", "resolving"}
+PHASES = {"exploration", "combat", "sanity", "chase", "healing", "endgame"}
+BEAT_KINDS = {"free", "combat", "shared_check", "scene_transition", "world_event"}
 
 
-def _sorted_unique(values: list[str] | tuple[str, ...] | None) -> list[str]:
+def unique(values: list[str] | None) -> list[str]:
     return sorted({str(value).strip() for value in values or [] if str(value).strip()}, key=str.casefold)
+
+
+def phase(value: str) -> str:
+    value = str(value or "exploration").strip().lower()
+    if value not in PHASES:
+        raise ValueError(f"未知阶段: {value}")
+    return value
 
 
 @dataclass
 class ContextState:
-    """Authoritative routing and volatile game state.
+    """The only durable live-game state. Source markdown remains authoritative."""
 
-    Canonical story, scene, rule, and character source text remains in files.
-    This object only stores routing decisions and facts learned during play.
-    """
-
-    schema_version: int = 1
-    play_mode: str = "solo"
+    schema_version: int = 2
     module: str = ""
-    scene: str = ""
-    phase: str = "exploration"
-    active_players: list[str] = field(default_factory=list)
-    active_npcs: list[str] = field(default_factory=list)
-    rule_bundles: list[str] = field(default_factory=list)
-    known_clues: list[str] = field(default_factory=list)
-    unrevealed: list[str] = field(default_factory=list)
-    pending: list[str] = field(default_factory=list)
-    scene_summary: str = ""
-    scene_history: dict[str, str] = field(default_factory=dict)
+    characters: list[str] = field(default_factory=list)
+    locations: dict[str, str] = field(default_factory=dict)
+    scenes: dict[str, dict[str, Any]] = field(default_factory=dict)
+    facts: dict[str, list[str]] = field(
+        default_factory=lambda: {"known_clues": [], "unrevealed": [], "pending": []}
+    )
     character_states: dict[str, Any] = field(default_factory=dict)
-    player_locations: dict[str, str] = field(default_factory=dict)
-    scene_states: dict[str, Any] = field(default_factory=dict)
-    action_cycle: dict[str, Any] = field(default_factory=dict)
-    dialogue_floor_turn: int = 0
-    last_committed_turn: int = 0
-    commit_tracking_started: bool = False
-    dialogue_session_id: str = ""
+    pending_beat: dict[str, Any] | None = None
+    last_beat: dict[str, Any] = field(default_factory=dict)
+    scene_history: dict[str, str] = field(default_factory=dict)
+    dialogue: dict[str, Any] = field(
+        default_factory=lambda: {"session_id": "", "floor_turn": 0, "committed_turn": 0}
+    )
 
     @classmethod
     def from_dict(cls, value: dict[str, Any] | None) -> "ContextState":
         source = value or {}
-        known_fields = cls.__dataclass_fields__
-        state = cls(**{key: source[key] for key in known_fields if key in source})
-        return state.normalized()
+        if source and source.get("schema_version") != 2:
+            raise ValueError("检测到 v1 运行状态；请从 idle 创建新的 v2 跑团")
+        fields = cls.__dataclass_fields__
+        return cls(**{key: source[key] for key in fields if key in source}).normalized()
 
     def normalized(self) -> "ContextState":
-        mode = str(self.play_mode or "").strip().lower()
-        self.play_mode = mode if mode in PLAY_MODES else "solo"
+        self.schema_version = 2
         self.module = str(self.module).strip()
-        self.scene = str(self.scene).strip()
-        phase = str(self.phase).strip().lower()
-        self.phase = phase if phase in PHASES else "exploration"
-        self.active_players = _sorted_unique(self.active_players)
-        self.active_npcs = _sorted_unique(self.active_npcs)
-        self.rule_bundles = _sorted_unique(self.rule_bundles)
-        self.known_clues = _sorted_unique(self.known_clues)
-        self.unrevealed = _sorted_unique(self.unrevealed)
-        self.pending = _sorted_unique(self.pending)
-        self.scene_summary = str(self.scene_summary).strip()
+        self.characters = unique(self.characters)
+        raw_locations = self.locations if isinstance(self.locations, dict) else {}
+        self.locations = {
+            character: str(raw_locations.get(character, "")).strip()
+            for character in self.characters
+            if str(raw_locations.get(character, "")).strip()
+        }
+        raw_scenes = self.scenes if isinstance(self.scenes, dict) else {}
+        self.scenes = {}
+        for name in sorted(set(self.locations.values()), key=str.casefold):
+            raw = raw_scenes.get(name, {}) if isinstance(raw_scenes.get(name, {}), dict) else {}
+            self.scenes[name] = {
+                "phase": phase(raw.get("phase", "exploration")),
+                "npcs": unique(raw.get("npcs", [])),
+                "summary": str(raw.get("summary", "")).strip(),
+                "rules": unique(raw.get("rules", [])),
+            }
+        raw_facts = self.facts if isinstance(self.facts, dict) else {}
+        self.facts = {key: unique(raw_facts.get(key, [])) for key in ("known_clues", "unrevealed", "pending")}
+        self.character_states = {
+            character: value for character, value in (self.character_states or {}).items()
+            if character in self.characters
+        }
         self.scene_history = {
             str(key).strip(): str(value).strip()
-            for key, value in sorted(
-                (self.scene_history or {}).items(), key=lambda item: str(item[0]).casefold()
-            )
+            for key, value in (self.scene_history or {}).items()
             if str(key).strip() and str(value).strip()
         }
-        self.character_states = {
-            str(key): value
-            for key, value in sorted(
-                (self.character_states or {}).items(), key=lambda item: str(item[0]).casefold()
-            )
+        raw_dialogue = self.dialogue if isinstance(self.dialogue, dict) else {}
+        self.dialogue = {
+            "session_id": str(raw_dialogue.get("session_id", "")).strip(),
+            "floor_turn": max(0, int(raw_dialogue.get("floor_turn", 0) or 0)),
+            "committed_turn": max(0, int(raw_dialogue.get("committed_turn", 0) or 0)),
         }
-
-        raw_locations = (
-            self.player_locations if isinstance(self.player_locations, dict) else {}
-        )
-        self.player_locations = {
-            player: str(raw_locations.get(player) or self.scene).strip()
-            for player in self.active_players
-            if str(raw_locations.get(player) or self.scene).strip()
-        }
-        current_scenes = set(self.player_locations.values())
-        if self.scene and not current_scenes:
-            current_scenes.add(self.scene)
-        raw_scene_states = self.scene_states if isinstance(self.scene_states, dict) else {}
-        normalized_scene_states: dict[str, Any] = {}
-        for scene in sorted(current_scenes, key=str.casefold):
-            raw = raw_scene_states.get(scene, {})
-            raw = raw if isinstance(raw, dict) else {}
-            default_phase = self.phase if scene == self.scene else "exploration"
-            scene_phase = str(raw.get("phase", default_phase)).strip().lower()
-            if scene_phase not in PHASES:
-                scene_phase = "exploration"
-            default_npcs = self.active_npcs if scene == self.scene else []
-            normalized_scene_states[scene] = {
-                "phase": scene_phase,
-                "active_npcs": _sorted_unique(raw.get("active_npcs", default_npcs)),
-                "scene_summary": str(raw.get("scene_summary", "")).strip(),
-            }
-        self.scene_states = normalized_scene_states
-
-        if self.active_players:
-            primary_scene = self.player_locations.get(self.active_players[0], self.scene)
-            if primary_scene:
-                self.scene = primary_scene
-        primary_state = self.scene_states.get(self.scene, {})
-        if primary_state:
-            self.phase = str(primary_state.get("phase", self.phase))
-            self.active_npcs = list(primary_state.get("active_npcs", []))
-            self.scene_summary = str(primary_state.get("scene_summary", ""))
-
-        raw_cycle = self.action_cycle if isinstance(self.action_cycle, dict) else {}
-        try:
-            cycle_number = max(1, int(raw_cycle.get("number", 1)))
-        except (TypeError, ValueError):
-            cycle_number = 1
-        cycle_status = str(raw_cycle.get("status", "collecting")).strip().lower()
-        if cycle_status not in ACTION_STATUSES:
-            cycle_status = "collecting"
-        raw_declared = raw_cycle.get("declared_actions", {})
-        raw_declared = raw_declared if isinstance(raw_declared, dict) else {}
-        declared_actions: dict[str, Any] = {}
-        for player in self.active_players:
-            raw_action = raw_declared.get(player)
-            if isinstance(raw_action, str):
-                raw_action = {"action": raw_action}
-            if not isinstance(raw_action, dict):
-                continue
-            action = str(raw_action.get("action", "")).strip()
-            if not action:
-                continue
-            declared_actions[player] = {
-                "action": action,
-                "scene": str(
-                    raw_action.get("scene") or self.player_locations.get(player, self.scene)
-                ).strip(),
-            }
-        raw_unable = raw_cycle.get("unable_to_act", {})
-        raw_unable = raw_unable if isinstance(raw_unable, dict) else {}
-        unable_to_act = {
-            player: str(raw_unable.get(player) or "无法行动").strip()
-            for player in self.active_players
-            if player in raw_unable
-        }
-        for player in unable_to_act:
-            declared_actions.pop(player, None)
-        last_resolved = raw_cycle.get("last_resolved", {})
-        raw_completion = raw_cycle.get("completion_pending", {})
-        raw_completion = raw_completion if isinstance(raw_completion, dict) else {}
-        resolution_summary = str(raw_completion.get("resolution_summary", "")).strip()
-        try:
-            requested_turn = max(0, int(raw_completion.get("requested_turn", 0)))
-        except (TypeError, ValueError):
-            requested_turn = 0
-        completion_pending = (
-            {
-                "resolution_summary": resolution_summary,
-                "requested_turn": requested_turn,
-            }
-            if cycle_status == "resolving" and resolution_summary
-            else {}
-        )
-        self.action_cycle = {
-            "number": cycle_number,
-            "status": cycle_status,
-            "declared_actions": declared_actions,
-            "unable_to_act": unable_to_act,
-            "resolution_committed": bool(
-                raw_cycle.get("resolution_committed", False)
-            )
-            if cycle_status == "resolving"
-            else False,
-            "completion_pending": completion_pending,
-            "last_resolved": dict(last_resolved)
-            if isinstance(last_resolved, dict)
-            else {},
-        }
-        try:
-            self.dialogue_floor_turn = max(0, int(self.dialogue_floor_turn))
-        except (TypeError, ValueError):
-            self.dialogue_floor_turn = 0
-        try:
-            self.last_committed_turn = max(0, int(self.last_committed_turn))
-        except (TypeError, ValueError):
-            self.last_committed_turn = 0
-        self.dialogue_floor_turn = min(
-            self.dialogue_floor_turn, self.last_committed_turn
-        )
-        self.commit_tracking_started = bool(self.commit_tracking_started)
-        self.dialogue_session_id = str(self.dialogue_session_id or "").strip()
-        self.schema_version = 1
+        self.dialogue["floor_turn"] = min(self.dialogue["floor_turn"], self.dialogue["committed_turn"])
+        if self.pending_beat is not None and not isinstance(self.pending_beat, dict):
+            raise ValueError("pending_beat 必须是对象")
+        self.last_beat = dict(self.last_beat) if isinstance(self.last_beat, dict) else {}
         return self
 
     def to_dict(self) -> dict[str, Any]:
-        self.normalized()
-        return asdict(self)
+        return asdict(self.normalized())
 
-    def scene_groups(self) -> dict[str, Any]:
-        self.normalized()
-        groups: dict[str, Any] = {}
-        for scene in sorted(set(self.player_locations.values()), key=str.casefold):
-            scene_state = self.scene_states.get(scene, {})
-            groups[scene] = {
-                "players": [
-                    player
-                    for player in self.active_players
-                    if self.player_locations.get(player) == scene
-                ],
-                "phase": scene_state.get("phase", "exploration"),
-                "active_npcs": list(scene_state.get("active_npcs", [])),
-                "scene_summary": scene_state.get("scene_summary", ""),
+    def scene_groups(self) -> dict[str, dict[str, Any]]:
+        groups: dict[str, dict[str, Any]] = {}
+        for scene_name in sorted(self.scenes, key=str.casefold):
+            groups[scene_name] = {
+                "characters": [name for name in self.characters if self.locations.get(name) == scene_name],
+                **self.scenes[scene_name],
             }
         return groups
-
-    def action_gate(self) -> dict[str, Any]:
-        self.normalized()
-        cycle = self.action_cycle
-        unable = cycle["unable_to_act"]
-        declared = cycle["declared_actions"]
-        required = [player for player in self.active_players if player not in unable]
-        missing = [player for player in required if player not in declared]
-        return {
-            "enabled": self.play_mode == "multiplayer",
-            "number": cycle["number"],
-            "status": cycle["status"],
-            "required_players": required,
-            "missing_players": missing,
-            "ready_for_resolution": (
-                self.play_mode == "multiplayer"
-                and cycle["status"] == "collecting"
-                and not missing
-            ),
-            "resolution_committed": cycle["resolution_committed"],
-            "completion_pending": bool(cycle["completion_pending"]),
-            "required_delivery": cycle["completion_pending"].get(
-                "resolution_summary", ""
-            ),
-            "declared_actions": declared,
-            "unable_to_act": unable,
-            "last_resolved": cycle["last_resolved"],
-        }
-
-    def context_view(self) -> dict[str, Any]:
-        value = self.to_dict()
-        value["scene_groups"] = self.scene_groups()
-        value["action_gate"] = self.action_gate()
-        return value
 
 
 @dataclass
 class PreparationState:
-    """Durable pre-game lobby state without loading scenario secrets."""
+    """Spoiler-free setup lobby. It intentionally has no play mode."""
 
-    schema_version: int = 1
-    play_mode: str = ""
-    selected_module: str = ""
-    active_players: list[str] = field(default_factory=list)
+    schema_version: int = 2
+    module: str = ""
+    characters: list[str] = field(default_factory=list)
     character_creation: bool = False
     character_draft: dict[str, Any] = field(default_factory=dict)
-    dialogue_floor_turn: int = 0
-    last_committed_turn: int = 0
-    dialogue_session_id: str = ""
+    dialogue: dict[str, Any] = field(default_factory=lambda: {"session_id": "", "floor_turn": 0, "committed_turn": 0})
 
     @classmethod
     def from_dict(cls, value: dict[str, Any] | None) -> "PreparationState":
         source = value or {}
-        known_fields = cls.__dataclass_fields__
-        state = cls(**{key: source[key] for key in known_fields if key in source})
-        return state.normalized()
+        if source and source.get("schema_version") != 2:
+            raise ValueError("检测到 v1 准备状态；请重新开始 v2 准备流程")
+        fields = cls.__dataclass_fields__
+        return cls(**{key: source[key] for key in fields if key in source}).normalized()
 
     def normalized(self) -> "PreparationState":
-        mode = str(self.play_mode or "").strip().lower()
-        self.play_mode = mode if mode in PLAY_MODES else ""
-        self.selected_module = str(self.selected_module or "").strip()
-        self.active_players = _sorted_unique(self.active_players)
+        self.schema_version = 2
+        self.module = str(self.module).strip()
+        self.characters = unique(self.characters)
         self.character_creation = bool(self.character_creation)
-        self.character_draft = (
-            dict(self.character_draft)
-            if isinstance(self.character_draft, dict)
-            else {}
-        )
-        try:
-            self.dialogue_floor_turn = max(0, int(self.dialogue_floor_turn))
-        except (TypeError, ValueError):
-            self.dialogue_floor_turn = 0
-        try:
-            self.last_committed_turn = max(0, int(self.last_committed_turn))
-        except (TypeError, ValueError):
-            self.last_committed_turn = 0
-        self.dialogue_floor_turn = min(
-            self.dialogue_floor_turn, self.last_committed_turn
-        )
-        self.dialogue_session_id = str(self.dialogue_session_id or "").strip()
-        self.schema_version = 1
+        self.character_draft = dict(self.character_draft) if isinstance(self.character_draft, dict) else {}
+        raw = self.dialogue if isinstance(self.dialogue, dict) else {}
+        self.dialogue = {"session_id": str(raw.get("session_id", "")).strip(), "floor_turn": max(0, int(raw.get("floor_turn", 0) or 0)), "committed_turn": max(0, int(raw.get("committed_turn", 0) or 0))}
         return self
 
     @property
     def missing(self) -> list[str]:
-        missing: list[str] = []
-        if not self.play_mode:
-            missing.append("play_mode")
-        if not self.selected_module:
-            missing.append("module")
-        if not self.active_players:
-            missing.append("characters")
-        return missing
-
-    @property
-    def status(self) -> str:
-        if self.character_creation:
-            return "character_creation"
-        return "ready" if not self.missing else "preparing"
+        return [name for name, value in (("module", self.module), ("characters", self.characters)) if not value]
 
     def to_dict(self) -> dict[str, Any]:
-        self.normalized()
-        return asdict(self)
+        return asdict(self.normalized())

@@ -1,5 +1,5 @@
 # Merge into the active Hermes profile's config.yaml.
-# One group shares one Hermes conversation; required for real-player multiplayer.
+# One group shares one Hermes conversation; required for real-player multi-character play.
 group_sessions_per_user: false
 
 # Bound tool-loop retries and avoid long hidden reasoning between deterministic

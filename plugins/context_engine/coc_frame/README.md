@@ -1,170 +1,31 @@
-# coc_frame Context Engine
+# CoC Context Engine v2
 
-`coc_frame` replaces append-only request history with three deterministic messages on every Hermes provider call:
+`coc_frame` 在每次模型调用前重建三段上下文，而不是发送累积聊天记录：
 
-1. canonical frame: Keeper protocol, module overview, core checks, module cast, stable character cores;
-2. route frame: current scene, audit notes, active full rule bundles, active NPC files;
-3. volatile frame: authoritative JSON state, `live.md`, dynamic character state, committed dialogue summary, uncommitted/recent dialogue, tool trace, current player input.
+1. canonical：Keeper/SOUL、核心检定、模组总览、角色核心资料；
+2. route：所有仍有角色停留的完整场景 guide、阶段规则和显式场景规则；
+3. volatile：唯一的 `context_state.json`、当前输入、工具轨迹和仅对话的压缩窗口。
 
-The full Hermes session transcript remains in its database. Only the request-local message list is replaced. In other words, this controls what the model sees, without destroying the audit history stored by Hermes.
+前两段按固定顺序放在前缀，动态信息始终在最后。因此剧情、场景、规则和角色资料不会被压缩；只有已提交的旧对话可以缩短。无角色停留的场景只留下 `scene_history` 摘要。
 
-## Session lifecycle and module manifests
+## 四个工具
 
-An idle runtime fails closed and keeps the current player input/current tool trace. The agent can independently inspect:
+- `coc_context_catalog(kinds)`：列出无剧透的模组、角色和存档元数据。
+- `coc_context_setup(...)`：增量选择模组、角色或建卡草稿；`start=true` 直接开始。角色数量可以是 1 或更多，不存在游戏模式。
+- `coc_context_play(...)`：唯一的活动局更新。`free` 动作立即结算；`combat`、`shared_check`、`scene_transition`、`world_event` 仅等待显式 `participants`。骰点在此工具内生成并以 check ID 持久化。
+- `coc_context_session(operation=save|resume|discard, ...)`：保存、恢复或明确丢弃状态。存档可包含未完成的关键节点。
 
-1. `coc_context_list_modules` for non-spoiler modules;
-2. `coc_context_list_characters` for character identifiers only;
-3. `coc_context_list_saves` for safe save metadata.
+`play` 的结果为 `waiting_for` 时只征集列出的角色；有骰点时首次调用返回 `needs_resolution`，随后一次提交 `resolution`。没有低层的 action/route/move/commit 工具，也没有逐字交付冻结。
 
-`coc_context_prepare_session` records `play_mode`, module, and character selections in any order. A new lobby remains incomplete until the agent explicitly asks for and stores `play_mode=solo|multiplayer`; character count never infers the mode. Character creation sets `character_creation=true` and incrementally commits confirmed fields to `character_draft`. Preparation frames can load character-creation rules and selected character files, but never module overviews, entry scenes, or scenario secrets. `coc_context_begin_session` promotes a complete lobby only after the player explicitly starts.
+## 状态与兼容性
 
-When `play_mode=multiplayer`, the multiplayer rule bundle is selected automatically on every request. It is not necessary to add `multiplayer` to `rule_bundles`, and the agent must not re-read the reference file.
+`schema_version: 2` 的 `context_state.json` 是唯一运行状态，包含 module、characters、locations、scenes、facts、character_states、pending_beat、last_beat、scene_history 和 dialogue。插件不会读取或写入 `live.md`，也不迁移 v1 状态；遇到 v1 会要求从 idle 开始新的 v2 跑团。
 
-Every runnable guide requires:
-
-```text
-coc/build/guides/<module>/
-├── manifest.json
-├── 00-总览.md
-└── <entry_scene>.md
-```
-
-```json
-{
-  "schema_version": 1,
-  "id": "雾港来信",
-  "title": "雾港来信",
-  "player_summary": "A spoiler-free premise shown to players.",
-  "entry_scene": "01-码头办公室.md"
-}
-```
-
-The module catalog exposes only `id`, `title`, and `player_summary`; character/save catalogs likewise return metadata only. Starting validates the manifest and selected character files, takes the entry scene only from the manifest, atomically writes both runtime state files, sets a dialogue floor after preparation, and refuses to overwrite an active session.
-
-`coc_context_save_session` writes an immutable `saves/sessions/<save-id>/` snapshot. With `close=true` it returns to idle. `coc_context_resume_session` validates and atomically restores either a structured snapshot or a compatible legacy `.context.json + .md` archive. A new Hermes chat resets only request-local dialogue cursors through `dialogue_session_id`; durable story facts remain intact.
-
-## Install
-
-Copy this whole directory next to the target Hermes installation's context-engine loader:
-
-```text
-<hermes-agent>/plugins/context_engine/
-├── __init__.py
-└── coc_frame/                 # this directory
-```
-
-Point Hermes at the CoC runtime root before starting it:
+## 冒烟检查
 
 ```powershell
-$env:COC_ROOT = 'E:\path\to\coc-trpg-hermes-skill\coc'
+python -m unittest discover -s tests -v
+python coc/scripts/doctor.py
 ```
 
-Select the engine in the active Hermes profile's `config.yaml`:
-
-```yaml
-group_sessions_per_user: false  # one group = one shared real-player session
-
-agent:
-  max_turns: 16
-  reasoning_effort: low
-
-streaming:
-  enabled: true
-
-context:
-  engine: coc_frame
-
-compression:
-  enabled: false
-```
-
-`compression.enabled: false` disables Hermes' separate gateway transcript hygiene. `coc_frame` still runs `select_context()` on every provider request and performs its own dialogue-only request compaction; the persisted transcript remains an audit log and cannot be rewritten behind `last_committed_turn`. `max_turns` is only a safety ceiling: the normal multiplayer path below usually needs one context tool for a deterministic group command, or `submit → dice → resolve` when a roll is required. `reasoning_effort: low` prevents a reasoning-capable provider from spending thousands of hidden tokens deciding which deterministic state tool to call. Streaming makes any remaining provider delay visible.
-
-Restart Hermes and verify the selected Context Engine in `hermes plugins`.
-
-The plugin requires a Hermes version whose `ContextEngine` exposes `select_context()` and `on_turn_complete()`.
-
-## Runtime state
-
-The preferred initialization path is the lifecycle tools. Manual initialization remains available for fallback administration and compatibility:
-
-```bash
-python coc/scripts/session_state.py init "模组名" --scene "01-开场.md"
-```
-
-This creates both:
-
-```text
-coc/saves/live.md
-coc/saves/context_state.json
-```
-
-`context_state.json` is authoritative for routing and dynamic facts. `live.md` remains the human-readable mirror and compatibility file.
-
-Important boundaries in the JSON state:
-
-- `last_committed_turn`: dialogue at or before this turn has had its durable facts committed and may be compacted.
-- `dialogue_floor_turn`: dialogue at or before this turn belongs to an earlier scene and is excluded entirely.
-- `dialogue_session_id`: binds those relative turn numbers to one Hermes chat; a different chat resets the cursors without resetting game facts.
-- `scene_summary`: evolving summary of the current scene.
-- `scene_history`: completed-scene summaries retained after their full scene files and verbatim dialogue are unloaded.
-- `phase`, `rule_bundles`, `active_players`, `active_npcs`: deterministic route inputs for the next request.
-- `play_mode`: explicit `solo` or `multiplayer` choice. Old states without this field migrate to `solo`.
-- `player_locations`: authoritative character-to-guide-scene mapping.
-- `scene_states`: per-live-scene phase, active NPCs, and volatile summary.
-- `action_cycle`: multiplayer collecting/resolving state, declarations, rule-based inability to act, post-`begin_resolution` commit checkpoint, staged player-visible delivery, and the last grouped resolution batch.
-
-The volatile frame adds computed `scene_groups` and `action_gate` views. In a split party, the route frame loads every guide scene that still has an active investigator, in deterministic scene order. A scene is unloaded only after its last investigator leaves. Scene summaries remain volatile and therefore do not invalidate the route prefix.
-
-## Engine tools
-
-- `coc_context_list_modules`: bootstrap-only module catalog; never use it to discover scenes in an active run.
-- `coc_context_list_characters`: return character identifiers and storage formats without returning full sheets.
-- `coc_context_list_saves`: return structured/legacy save metadata without story state.
-- `coc_context_prepare_session`: incrementally store explicit play mode, module, party, and character draft state without loading story.
-- `coc_context_begin_session`: promote a ready lobby to the manifest entry scene.
-- `coc_context_start_session`: compatibility one-step start when module, characters, and start intent are already explicit.
-- `coc_context_status`: inspect lifecycle state for recovery or genuine ambiguity; do not call it routinely after a successful tool result.
-- `coc_context_save_session`: create an immutable snapshot, optionally close the active run.
-- `coc_context_resume_session`: atomically restore a validated snapshot; refuse active overwrite.
-- `coc_context_close_session`: explicitly discard active/preparation state only with `confirm=true`.
-- `coc_context_set_route`: switch exploration/combat/sanity/chase/healing/etc.
-- `coc_context_submit_actions`: atomically register every PC action present in the current message; automatically enter resolution when no PC is missing.
-- `coc_context_resolve_cycle`: preferred atomic multiplayer transaction. It can finish collecting a complete action batch, split/move PCs, update per-scene routes, commit facts, and stage the visible resolution in one call. Scene destinations accept exact guide filenames or unambiguous aliases. `commit.scene_summaries` may cover scenes live either before or after movement; a scene vacated by its last PC is written to `scene_history` instead of being rejected.
-- `coc_context_action_cycle`: low-level compatibility/recovery operations such as withdraw; normal turns use the two high-level tools above.
-- `coc_context_move_players`: low-level recovery movement; normal multiplayer movement belongs in `resolve_cycle.movements`.
-- `coc_context_commit`: persist facts directly in solo mode or recovery flows; normal multiplayer resolution places them in `resolve_cycle.commit`.
-- `coc_context_transition_scene`: atomically move a co-located whole party to a validated scene file. A split party must use `coc_context_move_players` instead.
-
-## Multiplayer advance gate
-
-The multiplayer gate applies in exploration and social scenes as well as combat. The preferred flow is:
-
-1. Batch every action found in one message into one `coc_context_submit_actions` call. Wait/pass/defend is still explicit; only a rules-based incapacity uses `unable_reason`.
-2. If `missing_players` is non-empty, stop tools and ask only those PCs. Movement, NPC/world progress, and fact changes remain blocked.
-3. When a complete input can be resolved without dice, call `coc_context_resolve_cycle` directly with `actions`, optional `movements` / `route_updates`, `commit`, and the complete `resolution_summary`. This is one transaction and one tool result.
-4. If dice are required, use `submit_actions`, run only the required dice, then call `resolve_cycle` once without repeating `actions`.
-5. After `resolve_cycle` succeeds, stop all tools and include `required_delivery` verbatim. `on_turn_complete()` advances the cycle only after the finalized transcript contains it.
-
-The volatile `ROUTING STATE` and the already loaded scene `SOURCE` are authoritative. The agent must not call `status`, `list_modules`, file search, or a terminal merely to rediscover the current scene or a guide exit. Low-level action/move/route/commit tools remain available for explicit correction and recovery, preserving backward compatibility.
-
-QQ sender-to-character authorization is deliberately out of scope for this version. Players continue to prefix actions with `【角色名】`; the engine validates that the named character is active but does not prove which real group member sent it.
-
-## Cache invariants
-
-- Files are normalized to LF and rendered in deterministic source order.
-- No timestamp or machine-specific absolute path enters canonical or route frames.
-- Canonical frame changes only with module/character canonical data.
-- Route frame changes only with live scene set, per-scene phase/cast, active rule bundle, or active character assignment. Per-scene summaries and action declarations stay volatile.
-- Volatile state and dialogue are always last.
-- Missing or oversized canonical context fails closed; it is never summarized or replaced with raw historical context.
-- Only dialogue at or before `last_committed_turn` can be compacted. Uncommitted dialogue overflow is an explicit error.
-- A repeated phase (for example, entering combat twice) re-reads the same rule source for separate provider requests, but each request contains one copy only. It does not append a second copy to the session history.
-
-## Preview without Hermes
-
-From the repository root:
-
-```bash
-python coc/scripts/context_frame_preview.py --incoming "我检查房门" --summary
-```
+在 Hermes 中确认工具列表只有 `catalog / setup / play / session`，用一个角色开局，再用两个角色在显式 `scene_transition` 节点测试等待与汇合。

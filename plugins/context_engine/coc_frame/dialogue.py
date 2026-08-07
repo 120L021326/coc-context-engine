@@ -136,7 +136,7 @@ def build_dialogue_window(
         raise UncommittedDialogueOverflow(
             "未提交对话无法在不丢失事实的情况下装入动态帧："
             f"turns={turns}，需要 {uncommitted_size} 字符，可用 {recent_chars}。"
-            "先调用 coc_context_commit，再允许压缩这些轮次。"
+            "先用 coc_context_play 提交本轮事实，或保存当前节点后再允许压缩这些轮次。"
         )
 
     committed_lines: list[str] = []

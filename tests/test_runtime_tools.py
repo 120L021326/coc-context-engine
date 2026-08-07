@@ -86,41 +86,24 @@ class DoctorTests(unittest.TestCase):
 
 
 class SessionStateTests(unittest.TestCase):
-    def test_console_output_survives_legacy_windows_encoding(self):
+    def test_status_is_read_only_and_understands_v2(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            buffer = io.BytesIO()
-            console = io.TextIOWrapper(buffer, encoding="cp1252", errors="strict")
-            try:
-                with mock.patch.object(session_state.sys, "stdout", console):
-                    session_state.init_live("示例", root)
-                    session_state.archive("示例", root)
-                console.flush()
-                output = buffer.getvalue().decode("cp1252")
-            finally:
-                console.detach()
+            self.assertEqual(session_state.status(root)["lifecycle"], "idle")
+            path = root / "saves" / "context_state.json"
+            path.parent.mkdir(parents=True)
+            path.write_text('{"schema_version": 2, "module": "示例", "characters": ["甲"]}', encoding="utf-8")
+            value = session_state.status(root)
+            self.assertEqual(value["lifecycle"], "active")
+            self.assertEqual(value["characters"], ["甲"])
 
-            self.assertIn("[OK]", output)
-            self.assertIn(r"\u5df2\u521d\u59cb\u5316", output)
-
-    def test_repeated_archives_never_overwrite(self):
+    def test_v1_state_is_reported_not_migrated(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            moment = datetime(2026, 8, 5, 12, 34, 56)
-            session_state.init_live("示例", root, at=moment)
-            first = session_state.archive("示例", root, at=moment)
-            second = session_state.archive("示例", root, at=moment)
-            third = session_state.archive("示例", root, at=moment)
-            self.assertEqual(len({first, second, third}), 3)
-            self.assertTrue(all(path.exists() for path in (first, second, third)))
-            self.assertTrue(all(path.with_suffix(".context.json").exists() for path in (first, second, third)))
-            self.assertTrue((root / "saves" / "live.md").exists())
-            self.assertTrue((root / "saves" / "context_state.json").exists())
-
-    def test_archive_rejects_path_traversal(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            with self.assertRaises(ValueError):
-                session_state.archive("../outside", Path(temporary))
+            path = root / "saves" / "context_state.json"
+            path.parent.mkdir(parents=True)
+            path.write_text('{"schema_version": 1}', encoding="utf-8")
+            self.assertEqual(session_state.status(root)["lifecycle"], "retired-v1-state")
 
 
 if __name__ == "__main__":

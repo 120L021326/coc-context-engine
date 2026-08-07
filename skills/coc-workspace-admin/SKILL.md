@@ -16,7 +16,7 @@ coc/
 ├── build/guides/<模组名>/
 ├── build/extracted/
 ├── references/adventures/索引.md
-├── saves/live.md
+├── saves/context_state.json
 ├── saves/<模组名>-<日期>.md
 ├── saves/characters/<角色名>.md
 └── scripts/
@@ -28,7 +28,7 @@ coc/
 
 ```bash
 python coc/scripts/doctor.py
-python coc/scripts/session_state.py list
+python coc/scripts/session_state.py status
 ```
 
 若只拿到独立的 `coc/` 目录，可在任意位置运行其中的脚本；脚本会用 `__file__` 定位根目录。不要依赖当前工作目录猜测盘符。
@@ -46,7 +46,7 @@ python coc/scripts/session_state.py list
 ## 合并规则
 
 - 角色卡：同名时保留双方，先人工比较 HP、SAN、物品和成长标记。
-- `live.md`：只能选一份作为当前会话；另一份改名归档。
+- `context_state.json`：v2 唯一活动状态；命名存档位于 `saves/sessions/`，不再维护 `live.md` 镜像。
 - 场末存档：同名时保留双方并添加时间后缀。
 - guide：按模组整体比较；禁止把两种版本的场景文件静默混在一起。
 - 提取文本和正版材料：通过文件大小或哈希核对，避免不完整复制。
