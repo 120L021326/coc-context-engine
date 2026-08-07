@@ -39,21 +39,13 @@ PDF 位于 `coc/mod/<模组名>/`，输出 `coc/build/modules/<模组名>.txt`�
   "id": "模组目录名",
   "title": "向玩家展示的标题",
   "player_summary": "不含真相、凶手、怪物和后期线索的简介",
-  "entry_scene": "01-真实开场.md",
-  "transitions": [
-    {
-      "from": "01-真实开场.md",
-      "to": "02-下一场景.md",
-      "requires_facts": ["玩家已获得的出口线索"]
-    }
-  ]
+  "entry_scene": "01-真实开场.md"
 }
 ```
 
 - `id` 必须与 `coc/build/guides/<模组名>/` 的目录名完全一致。
 - `player_summary` 只供 `coc_context_list_modules` 展示，严禁写入守秘人秘密。
 - `entry_scene` 必须是该 guide 内真实存在的单个 Markdown 文件名，不得使用绝对路径、子目录或 `..`。
-- `transitions` 可选；一旦提供，引擎只允许其中声明的出口，并在旅行前检查 `requires_facts` 是否已写入 `facts.known_clues`。为每条正式场景出口写一项，避免 Agent 从自然语言猜路线。
 - `coc_context_setup(start=true)` 从 manifest 读取起始场景；不要让 Agent 猜测或传入场景路径。
 
 ## guide 文件规范

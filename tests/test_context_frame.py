@@ -183,16 +183,6 @@ class ContextV3Tests(Fixture):
         self.assertEqual(second["result"]["state"]["locations"]["ming"], "b.md")
         self.assertNotIn("ming", second["result"]["state"]["transits"])
 
-    def test_optional_manifest_exit_requires_its_declared_fact(self):
-        manifest = {"schema_version": 1, "id": "demo", "title": "Demo", "player_summary": "safe", "entry_scene": "a.md", "transitions": [{"from": "a.md", "to": "b.md", "requires_facts": ["key"]}]}
-        (self.guide / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
-        self.start()
-        blocked = self.call("coc_context_play", {"actions": [{"character": "ming", "kind": "travel", "intent": "go", "travel": {"to": "b.md"}}], "resolution": {"outcomes": {"ming": "goes"}}})
-        self.assertFalse(blocked["ok"])
-        state = self.store.load_active(); state.facts["known_clues"] = ["key"]; self.store.save(state)
-        allowed = self.call("coc_context_play", {"actions": [{"character": "ming", "kind": "travel", "intent": "go", "travel": {"to": "b.md"}}], "resolution": {"outcomes": {"ming": "arrives"}}})
-        self.assertEqual(allowed["result"]["state"]["locations"]["ming"], "b.md")
-
     def test_save_resume_keeps_multiple_pending_beats_and_schema_is_v3(self):
         self.state(locations={"ming": "a.md", "hong": "b.md"})
         self.call("coc_context_play", {"events": [{"type": "noise", "scope": {"type": "characters", "ids": ["ming"]}, "response_required": True}]})

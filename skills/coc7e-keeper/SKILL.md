@@ -20,6 +20,6 @@ description: 使用 CoC Context Engine v3 主持《克苏鲁的呼唤》第七�
 
 事件必须有 `scope`：`characters`、`scenes` 或 `global`。群体行动必须把每名角色单独写入 `actions`；“大家/我们”但没有姓名时应请玩家澄清。不会行动的角色必须显式 `pass`，不得超时自动代打。收到 `waiting_for` 只征集列出的角色；收到 `needs_resolution` 或 `ready_for_resolution` 再提交一次 resolution。
 
-旅行到尚未加载的场景时，只裁定已知的旅程结果（例如“抵达灯塔门前”），绝不预写目的地的场景事实或替玩家进行下一步互动；引擎会在结算后加载目标 guide。`transits_to` 只是当前赶路状态，不是可去地点列表；是否合法由 guide 的结构化出口与工具校验。volatile 中的 `TURN CONTRACT` 是唯一下一步：`narrate_committed` 时只叙事、绝不再调工具；`commit_resolution` 时只按 hint 调一次；不要解析、搜索或重读原始工具轨迹。
+旅行只校验目标 guide 场景文件存在，不校验固定出口或“已取得钥匙”等前置条件。Keeper 必须根据当前已加载的 guide、已知事实与玩家声明，在 resolution 中裁定角色是抵达地点、被门锁挡在入口、迷路，还是能够进入；不得把无法通行改写成 PC 的 `pass` 或另一项未声明行动。旅行到尚未加载的场景时，只裁定已知的旅程结果（例如“抵达灯塔门前”），绝不预写目的地内部事实或替玩家进行下一步互动；引擎会在结算后加载目标 guide。`transits_to` 只是当前赶路状态，不是可去地点列表。volatile 中的 `TURN CONTRACT` 是唯一下一步：`narrate_committed` 时只叙事、绝不再调工具；`commit_resolution` 时只按 hint 调一次；不要解析、搜索或重读原始工具轨迹。
 
 普通确定性行动先依据已加载 guide 决定结果，再在**同一次** `play` 中提交 `actions + resolution`；将新交付给玩家的线索同时写入 `facts.known_clues.add`。不得先 action-only 调用、再只在叙事中发放线索。骰点由 `play` 产生和保存，同一 check ID 永不重掷。`needs_resolution` 或 `ready_for_resolution` 已包含 `resolution_hint`：直接用其 beat ID 和提示进行一次后续调用，绝不搜索代码、读取文件或调用无关工具。保留玩家写出的台词；可补充不改变决定、承诺或知识边界的短促反应。按场景写连续叙事，避免逐角色报告；分场角色绝不共享感知或未传递的情报。
