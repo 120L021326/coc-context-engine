@@ -172,11 +172,24 @@ def current_turn_tool_trace(
         if message.get("role") == "user" and content_text(message.get("content")) == incoming_text:
             boundary = index
     tail = messages[boundary + 1 :] if boundary >= 0 else []
+    call_names: dict[str, str] = {}
+    for message in tail:
+        if message.get("role") != "assistant":
+            continue
+        for call in message.get("tool_calls") or []:
+            if not isinstance(call, dict):
+                continue
+            function = call.get("function") or {}
+            ident = str(call.get("call_id") or call.get("id") or "")
+            name = str(function.get("name") or "") if isinstance(function, dict) else ""
+            if ident and name:
+                call_names[ident] = name
     lines: list[str] = []
     for message in tail:
         role = message.get("role")
         if role == "tool":
-            name = message.get("name") or message.get("tool_call_id") or "tool"
+            ident = str(message.get("tool_call_id") or "")
+            name = message.get("name") or message.get("tool_name") or call_names.get(ident) or ident or "tool"
             lines.append(f"TOOL {name}:\n{content_text(message.get('content'))}")
         elif role == "assistant" and message.get("tool_calls"):
             lines.append(
@@ -197,6 +210,18 @@ def current_turn_contract(request_messages: list[dict[str, Any]] | None, incomin
         if message.get("role") == "user" and content_text(message.get("content")) == incoming_text:
             boundary = index
     tail = messages[boundary + 1 :] if boundary >= 0 else []
+    call_names: dict[str, str] = {}
+    for message in tail:
+        if message.get("role") != "assistant":
+            continue
+        for call in message.get("tool_calls") or []:
+            if not isinstance(call, dict):
+                continue
+            function = call.get("function") or {}
+            ident = str(call.get("call_id") or call.get("id") or "")
+            name = str(function.get("name") or "") if isinstance(function, dict) else ""
+            if ident and name:
+                call_names[ident] = name
     tool_result: dict[str, Any] | None = None
     tool_name = ""
     for message in reversed(tail):
@@ -208,7 +233,8 @@ def current_turn_contract(request_messages: list[dict[str, Any]] | None, incomin
             continue
         if isinstance(value, dict):
             tool_result = value
-            tool_name = str(message.get("name") or "")
+            ident = str(message.get("tool_call_id") or "")
+            tool_name = str(message.get("name") or message.get("tool_name") or call_names.get(ident) or "")
             break
     if not tool_result:
         if lifecycle == "idle":
@@ -220,7 +246,7 @@ def current_turn_contract(request_messages: list[dict[str, Any]] | None, incomin
         return {"mode": "repair_tool_call", "instruction": "Correct only the structural tool error while preserving every player intent. Never replace an action with pass. If repair would change intent, explain the issue and ask the player instead of calling another tool.", "error": tool_result.get("error", "unknown tool error")}
     result = tool_result.get("result") or {}
     if tool_name == "coc_context_catalog":
-        return {"mode": "use_catalog_result", "instruction": "Answer the availability question, or call coc_context_setup/session only when the player's choice is already clear. Do not scan files."}
+        return {"mode": "use_catalog_result", "instruction": "The catalog call is complete. Never call catalog again in this user turn. Present the exact available data below and ask the player to choose. Call setup/session only if the player already supplied an unambiguous choice. Do not scan files.", "catalog": result}
     if tool_name == "coc_context_setup":
         if result.get("next_step") == "narrate_opening":
             return {"mode": "narrate_opening", "instruction": "The game is active. Narrate the player-readable opening from the loaded entry guide and ask what the characters do. Do not call setup or play."}
@@ -228,7 +254,7 @@ def current_turn_contract(request_messages: list[dict[str, Any]] | None, incomin
     if tool_name == "coc_context_session":
         if result.get("next_step") == "narrate_resume":
             return {"mode": "narrate_resume", "instruction": "The save is active. Briefly restore the current situation from loaded state and ask for actions. Do not call setup."}
-        return {"mode": result.get("next_step", "session_complete"), "instruction": "Report the completed session operation without advancing the story."}
+        return {"mode": result.get("next_step", "session_complete"), "instruction": "Report the completed session operation without advancing the story.", "session_result": result}
     status = result.get("status")
     if status == "waiting_for":
         return {"mode": "collect_actions", "instruction": "Ask only the listed characters for an action or explicit pass. Do not narrate resolution or call other tools.", "waiting_for": result.get("waiting_for", [])}

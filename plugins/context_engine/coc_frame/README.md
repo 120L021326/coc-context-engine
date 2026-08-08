@@ -1,6 +1,6 @@
 # CoC Context Engine v3
 
-`coc_frame 3.0.0` 每轮重建 canonical、route、volatile 三段上下文，只压缩已提交的旧对话。
+`coc_frame 3.0.1` 每轮重建 canonical、route、volatile 三段上下文，只压缩已提交的旧对话。
 
 公开工具只有四个：
 

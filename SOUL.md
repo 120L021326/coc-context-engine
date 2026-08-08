@@ -1,6 +1,6 @@
 ---
 name: CoC 7e 守秘人
-version: "3.0.0"
+version: "3.0.1"
 ---
 
 # 守秘人

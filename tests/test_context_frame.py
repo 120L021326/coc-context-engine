@@ -112,6 +112,51 @@ class ContextV3Tests(Fixture):
         self.assertEqual(contract["mode"], "narrate_opening")
         self.assertIn("Do not call setup or play", contract["instruction"])
 
+    def test_catalog_result_survives_selected_request_replacement(self):
+        incoming = {"role": "user", "content": "我要玩跑团"}
+        catalog = self.call("coc_context_catalog", {"kinds": ["modules", "characters", "saves"]})
+        call_id = "call-catalog-1"
+        conversation = [
+            incoming,
+            {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [{"id": call_id, "function": {"name": "coc_context_catalog", "arguments": "{}"}}],
+            },
+            {
+                "role": "tool",
+                "tool_name": "coc_context_catalog",
+                "tool_call_id": call_id,
+                "content": json.dumps(catalog, ensure_ascii=False),
+            },
+        ]
+        # Hermes' request-local list may already have been replaced by a prior
+        # context frame. The complete same-turn trajectory is the separate
+        # conversation_messages input.
+        frame = self.engine.select_context(
+            [{"role": "system", "content": "system"}],
+            conversation_messages=conversation,
+            incoming_message=incoming,
+            budget_tokens=100000,
+        )
+        volatile = frame[-1]["content"]
+        self.assertIn('"mode": "use_catalog_result"', volatile)
+        self.assertIn('"title": "Demo"', volatile)
+        self.assertIn("Never call catalog again", volatile)
+
+    def test_contract_recovers_tool_name_from_assistant_call_id(self):
+        incoming = "我要玩跑团"
+        result = {"ok": True, "result": {"modules": [{"title": "Demo"}], "characters": [], "saves": []}}
+        call_id = "call-catalog-2"
+        messages = [
+            {"role": "user", "content": incoming},
+            {"role": "assistant", "tool_calls": [{"call_id": call_id, "function": {"name": "coc_context_catalog"}}]},
+            {"role": "tool", "tool_call_id": call_id, "content": json.dumps(result)},
+        ]
+        contract = current_turn_contract(messages, incoming)
+        self.assertEqual(contract["mode"], "use_catalog_result")
+        self.assertEqual(contract["catalog"]["modules"][0]["title"], "Demo")
+
     def test_resume_contract_does_not_route_back_to_setup(self):
         incoming = "resume save-1"
         result = {"ok": True, "result": {"lifecycle": "active", "next_step": "narrate_resume"}}

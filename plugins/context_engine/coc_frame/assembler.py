@@ -169,7 +169,11 @@ class FrameAssembler:
                 missing = [name for name in pending.get("participants", []) if name not in pending.get("declarations", {})]
                 waits.append({"id": beat_id, "mode": pending.get("mode"), "waiting_for": missing, "scenes": pending.get("scenes", [])})
             pending_hint = "\n===== TIME AND SYNCHRONIZATION =====\n" + json.dumps({"timeline": active.timeline, "eligibility": active.eligibility, "transits": active.transits, "pending_beats": waits}, ensure_ascii=False, sort_keys=True) + "\nUse coc_context_play only; submit semantic actions/events, never participants.\n"
-        contract = current_turn_contract(request_messages, incoming, lifecycle=lifecycle, missing=missing)
+        # request_messages is the already-selected API request and may omit the
+        # assistant/tool pair from earlier iterations in this same user turn.
+        # Hermes passes the durable, complete trajectory separately.
+        contract_messages = conversation_messages if conversation_messages is not None else request_messages
+        contract = current_turn_contract(contract_messages, incoming, lifecycle=lifecycle, missing=missing)
         volatile = "\n===== TURN CONTRACT =====\n" + json.dumps(contract, ensure_ascii=False, sort_keys=True) + "\n===== STRUCTURED STATE =====\n" + json.dumps(volatile_state, ensure_ascii=False, indent=2, sort_keys=True) + pending_hint + "\n===== COMPACTED OLDER DIALOGUE =====\n" + (window.summary or "(none)") + "\n===== RECENT DIALOGUE =====\n" + (window.recent or "(none)") + "\n===== CURRENT PLAYER INPUT =====\n" + incoming
         messages = fixed + [{"role": "user", "content": self._message("volatile", volatile)}]
         estimated = _token_estimate(messages)

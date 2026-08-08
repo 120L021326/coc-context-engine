@@ -4,7 +4,7 @@
 
 ## v3 上下文工程
 
-`coc_frame 3.0.0` 每次模型调用都重建 canonical、route、volatile 三段上下文：完整规则、guide、角色资料和仍有角色占用的场景保持完整；只有对话会压缩。一个或多个调查员均使用同一流程。
+`coc_frame 3.0.1` 每次模型调用都重建 canonical、route、volatile 三段上下文：完整规则、guide、角色资料和仍有角色占用的场景保持完整；只有对话会压缩。一个或多个调查员均使用同一流程。
 
 公开工具仅有 `coc_context_catalog`、`coc_context_setup`、`coc_context_play`、`coc_context_session`。模型通过 `play` 提交动作、检定、规则请求和剧情裁定；引擎只负责结构校验、骰点、同步、时间线和状态写入，不根据文字或线索判断剧情。
 
