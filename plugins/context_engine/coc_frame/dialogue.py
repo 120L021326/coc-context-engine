@@ -243,7 +243,10 @@ def current_turn_contract(request_messages: list[dict[str, Any]] | None, incomin
             return {"mode": "complete_setup", "allowed_tools": ["coc_context_setup"], "missing": missing or [], "instruction": "Use exactly one setup operation: select, begin_character, update_character, finalize_character, or start."}
         return {"mode": "adjudicate", "allowed_tools": ["coc_context_play", "coc_context_session"], "instruction": "New game action: play operation=submit. Deterministic visible-context action may include resolution. Do not choose beat type or participants."}
     if not tool_result.get("ok"):
-        return {"mode": "repair_tool_call", "allowed_tools": [tool_name] if tool_name else [], "instruction": "Make at most one schema-corrected call. Keep operation and player intent. Do not inspect files or replace an action with pass.", "error": tool_result.get("error", "unknown tool error")}
+        contract = {"mode": "repair_tool_call", "allowed_tools": [tool_name] if tool_name else [], "instruction": "Make at most one corrected call using repair exactly. Keep player intent. Do not inspect files or add optional fields that repair does not require.", "error": tool_result.get("error", "unknown tool error")}
+        if tool_result.get("repair"):
+            contract["repair"] = tool_result["repair"]
+        return contract
     result = tool_result.get("result") or {}
     if tool_name == "coc_context_catalog":
         return {"mode": "show_catalog", "allowed_tools": [], "tool_calls_allowed": False, "instruction": "Present this catalog once and ask for the missing choice. Use exact character names; do not scan files.", "catalog": result}
@@ -257,13 +260,13 @@ def current_turn_contract(request_messages: list[dict[str, Any]] | None, incomin
         return {"mode": result.get("next_step", "session_complete"), "allowed_tools": [], "tool_calls_allowed": False, "instruction": "Report the session operation without advancing the story.", "session_result": result}
     status = result.get("status")
     if status == "waiting_for":
-        return {"mode": "collect_actions", "allowed_tools": ["coc_context_play"], "required_operation": "continue", "beat_id": result.get("beat_id"), "instruction": "Ask only waiting_for characters. When they answer, continue with target_beat_id plus their actions; optional checks must belong to those new actions.", "waiting_for": result.get("waiting_for", [])}
+        return {"mode": "collect_actions", "allowed_tools": ["coc_context_play"], "required_operation": "continue", "beat_id": result.get("beat_id"), "instruction": "Ask only waiting_for characters. Then follow next_call; optional checks must belong to those new actions.", "waiting_for": result.get("waiting_for", []), "next_call": result.get("next_call", {})}
     if status == "needs_resolution":
         reason = result.get("reason", "missing_resolution")
         instruction = "Call coc_context_play exactly once with operation=resolve, target_beat_id, and resolution only."
         if reason == "context": instruction += " Destination guides/rules are now in Route; adjudicate travel and use one travel_result per travel action."
         if reason == "checks": instruction += " Use the saved rolls and predeclared purpose/stakes; do not send checks again or reroll."
-        return {"mode": "commit_resolution", "allowed_tools": ["coc_context_play"], "required_operation": "resolve", "beat_id": result.get("beat_id"), "reason": reason, "instruction": instruction, "destinations": result.get("destinations", []), "rules_loaded": result.get("rules_loaded", []), "checks": result.get("checks", {})}
+        return {"mode": "commit_resolution", "allowed_tools": ["coc_context_play"], "required_operation": "resolve", "beat_id": result.get("beat_id"), "reason": reason, "instruction": instruction + " Follow next_call.resolution_contract; omit optional fields when unchanged.", "next_call": result.get("next_call", {}), "destinations": result.get("destinations", []), "rules_loaded": result.get("rules_loaded", []), "checks": result.get("checks", {})}
     if status == "resolved":
         return {"mode": "narrate_committed", "allowed_tools": [], "tool_calls_allowed": False, "instruction": "Narrate only narration_packet plus loaded visible facts. Show meaningful visible checks/rulings. Use exact PC names, never 你/你们 for PCs.", "narration_packet": result.get("narration_packet", {})}
     return {"mode": "stop", "allowed_tools": [], "tool_calls_allowed": False, "instruction": "Do not infer a new call from older traces."}

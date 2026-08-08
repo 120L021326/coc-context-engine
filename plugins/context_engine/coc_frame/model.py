@@ -43,6 +43,7 @@ class ContextState:
     positions: dict[str, str] = field(default_factory=dict)
     scenes: dict[str, dict[str, Any]] = field(default_factory=dict)
     facts: dict[str, list[str]] = field(default_factory=lambda: {"known_clues": [], "unrevealed": [], "pending": []})
+    knowledge: dict[str, list[str]] = field(default_factory=dict)
     items: dict[str, dict[str, Any]] = field(default_factory=dict)
     character_states: dict[str, dict[str, Any]] = field(default_factory=dict)
     eligibility: dict[str, dict[str, Any]] = field(default_factory=dict)
@@ -102,6 +103,8 @@ class ContextState:
 
         facts = self.facts if isinstance(self.facts, dict) else {}
         self.facts = {key: unique(facts.get(key, [])) for key in ("known_clues", "unrevealed", "pending")}
+        knowledge = self.knowledge if isinstance(self.knowledge, dict) else {}
+        self.knowledge = {name: unique(knowledge.get(name, [])) for name in self.characters}
 
         raw_items = self.items if isinstance(self.items, dict) else {}
         self.items = {}

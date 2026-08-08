@@ -14,6 +14,8 @@ description: 使用已加载 guide、规则、角色能力和状态裁定并主�
 - hidden 检定供 Keeper 使用，不显示玩家检定行，也不泄露隐藏目的或失败结果。
 - 非骰剧情判断写 `rulings`；引擎不会判断门锁、钥匙、路线或剧情可行性。
 - 关键物品只有玩家明确取得后才写 `item_changes.acquire`。看见、发现或识别不改变持有人。
+- 保持玩家行动的原始粒度；不要依据 guide 把泛化的“调查场景”反写成玩家逐一检查所有关键线索点。模型裁定获得的具体内容属于 outcome、knowledge 或 fact。
+- 分头时把仅某个 PC 获知的内容写入该角色的 `knowledge`；角色会合并明确交流后，才把共享信息写入全局 `facts.known_clues`。不得让其他场景角色使用尚未共享的信息。
 
 ## 移动
 
@@ -22,6 +24,8 @@ description: 使用已加载 guide、规则、角色能力和状态裁定并主�
 - `arrived`：地点改变，`position` 可写目标入口外、室内等精确位置；抵达地点不等于自动进入建筑。
 - `blocked`：地点不变，必须写依据；例如角色根本未能离开当前房间。
 - `in_transit`：只用于带 `required_ticks` 的计时旅行，位置写途中状态。
+
+旅行角色不得再写 `position_updates`；`travel_result` 已同时更新 `locations` 和 `positions`。非旅行角色没有实际场景内移动时，也省略 `position_updates`。
 
 目标场景的门锁、入口和互动只在目标 guide 加载后裁定。描述角色前往某地的本轮，不提前描写尚未加载地点内部的互动。
 

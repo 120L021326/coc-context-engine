@@ -165,7 +165,7 @@ class FrameAssembler:
             waits = []
             for beat_id, pending in active.pending_beats.items():
                 missing = [name for name in pending.get("participants", []) if name not in pending.get("declarations", {})]
-                waits.append({"id": beat_id, "mode": pending.get("mode"), "waiting_for": missing, "scenes": pending.get("scenes", [])})
+                waits.append({"id": beat_id, "mode": pending.get("mode"), "gate_members": pending.get("participants", []), "declared_characters": sorted(pending.get("declarations", {})), "waiting_for": missing, "scenes": pending.get("scenes", []), "next_call": self.store.pending_next_call(beat_id)})
             pending_hint = "\n===== TIME AND SYNCHRONIZATION =====\n" + json.dumps({"timeline": active.timeline, "eligibility": active.eligibility, "transits": active.transits, "pending_beats": waits}, ensure_ascii=False, sort_keys=True) + "\nSubmit story semantics, never beat kinds or participants.\n"
         # request_messages is the already-selected API request and may omit the
         # assistant/tool pair from earlier iterations in this same user turn.

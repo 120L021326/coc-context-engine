@@ -10,6 +10,10 @@ from .routing import REQUESTABLE_RULES
 TEXT = {"type": "string", "minLength": 1}
 CHARACTER = {**TEXT, "description": "当前会话中的精确角色名。"}
 STRING_ARRAY = {"type": "array", "uniqueItems": True, "items": {"type": "string"}}
+INTENT = {
+    **TEXT,
+    "description": "按玩家原始声明的粒度记录意图；不得用 guide 中的具体线索反向扩写成玩家未声明的动作清单。",
+}
 
 
 def _object(properties: dict[str, Any], required: list[str] | None = None, **extra: Any) -> dict[str, Any]:
@@ -51,15 +55,25 @@ def _action() -> dict[str, Any]:
     spoken = {"type": "string", "description": "仅填写玩家实际说出的角色台词；没有则省略。"}
     return {
         "oneOf": [
-            _object({"character": CHARACTER, "kind": _literal("act"), "intent": TEXT, "spoken": spoken}, ["character", "kind", "intent"]),
+            _object({"character": CHARACTER, "kind": _literal("act"), "intent": INTENT, "spoken": spoken}, ["character", "kind", "intent"]),
             _object({"character": CHARACTER, "kind": _literal("pass"), "spoken": spoken}, ["character", "kind"]),
             _object(
                 {
                     "character": CHARACTER,
                     "kind": _literal("travel"),
-                    "intent": TEXT,
+                    "intent": INTENT,
                     "spoken": spoken,
-                    "travel": _object({"to": TEXT, "required_ticks": {"type": "integer", "minimum": 1}}, ["to"]),
+                    "travel": _object(
+                        {
+                            "to": {**TEXT, "description": "目标场景 guide 的结构 ID，例如 02-旧灯塔.md。"},
+                            "required_ticks": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "description": "仅用于战斗、追逐、倒计时或明确需要多个时间片的计时旅行；普通旅行必须省略。",
+                            },
+                        },
+                        ["to"],
+                    ),
                 },
                 ["character", "kind", "intent", "travel"],
             ),
@@ -154,12 +168,30 @@ def _resolution() -> dict[str, Any]:
     )
     return _object(
         {
-            "outcomes": {"type": "object", "additionalProperties": TEXT},
+            "outcomes": {
+                "type": "object",
+                "description": "按精确角色名记录每个已提交 action 的裁定结果。",
+                "additionalProperties": TEXT,
+            },
             "rulings": {"type": "array", "items": ruling},
-            "facts": _object({key: _delta() for key in ("known_clues", "unrevealed", "pending")}, minProperties=1),
+            "facts": _object(
+                {key: _delta() for key in ("known_clues", "unrevealed", "pending")},
+                minProperties=1,
+                description="世界事实或目前所有 PC 已共享的信息；分头行动中仅某个角色获知的内容必须写入 knowledge。",
+            ),
+            "knowledge": {
+                "type": "object",
+                "minProperties": 1,
+                "description": "按精确角色名记录仅该角色当前知道的信息增删；用于分头行动的感知隔离。",
+                "additionalProperties": _delta(),
+            },
             "travel_results": {"type": "array", "minItems": 1, "items": travel_result},
             "item_changes": {"type": "array", "minItems": 1, "items": item_change},
-            "position_updates": {"type": "object", "additionalProperties": TEXT},
+            "position_updates": {
+                "type": "object",
+                "description": "可选；只记录非旅行角色在原场景内确实发生的局部位置变化。旅行角色的位置只能写在 travel_results.position；角色未移动时省略。",
+                "additionalProperties": TEXT,
+            },
             "character_updates": {"type": "object", "additionalProperties": character_update},
             "scenes": {"type": "object", "additionalProperties": scene_update},
             "eligibility": {"type": "object", "additionalProperties": eligibility},

@@ -670,6 +670,7 @@
                           "type": "string"
                         },
                         "intent": {
+                          "description": "按玩家原始声明的粒度记录意图；不得用 guide 中的具体线索反向扩写成玩家未声明的动作清单。",
                           "minLength": 1,
                           "type": "string"
                         },
@@ -725,6 +726,7 @@
                           "type": "string"
                         },
                         "intent": {
+                          "description": "按玩家原始声明的粒度记录意图；不得用 guide 中的具体线索反向扩写成玩家未声明的动作清单。",
                           "minLength": 1,
                           "type": "string"
                         },
@@ -742,10 +744,12 @@
                           "additionalProperties": false,
                           "properties": {
                             "required_ticks": {
+                              "description": "仅用于战斗、追逐、倒计时或明确需要多个时间片的计时旅行；普通旅行必须省略。",
                               "minimum": 1,
                               "type": "integer"
                             },
                             "to": {
+                              "description": "目标场景 guide 的结构 ID，例如 02-旧灯塔.md。",
                               "minLength": 1,
                               "type": "string"
                             }
@@ -1225,6 +1229,7 @@
                   },
                   "facts": {
                     "additionalProperties": false,
+                    "description": "世界事实或目前所有 PC 已共享的信息；分头行动中仅某个角色获知的内容必须写入 knowledge。",
                     "minProperties": 1,
                     "properties": {
                       "known_clues": {
@@ -1426,11 +1431,38 @@
                     "minItems": 1,
                     "type": "array"
                   },
+                  "knowledge": {
+                    "additionalProperties": {
+                      "additionalProperties": false,
+                      "minProperties": 1,
+                      "properties": {
+                        "add": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array",
+                          "uniqueItems": true
+                        },
+                        "remove": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array",
+                          "uniqueItems": true
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "description": "按精确角色名记录仅该角色当前知道的信息增删；用于分头行动的感知隔离。",
+                    "minProperties": 1,
+                    "type": "object"
+                  },
                   "outcomes": {
                     "additionalProperties": {
                       "minLength": 1,
                       "type": "string"
                     },
+                    "description": "按精确角色名记录每个已提交 action 的裁定结果。",
                     "type": "object"
                   },
                   "position_updates": {
@@ -1438,6 +1470,7 @@
                       "minLength": 1,
                       "type": "string"
                     },
+                    "description": "可选；只记录非旅行角色在原场景内确实发生的局部位置变化。旅行角色的位置只能写在 travel_results.position；角色未移动时省略。",
                     "type": "object"
                   },
                   "rulings": {
@@ -1695,6 +1728,7 @@
                           "type": "string"
                         },
                         "intent": {
+                          "description": "按玩家原始声明的粒度记录意图；不得用 guide 中的具体线索反向扩写成玩家未声明的动作清单。",
                           "minLength": 1,
                           "type": "string"
                         },
@@ -1750,6 +1784,7 @@
                           "type": "string"
                         },
                         "intent": {
+                          "description": "按玩家原始声明的粒度记录意图；不得用 guide 中的具体线索反向扩写成玩家未声明的动作清单。",
                           "minLength": 1,
                           "type": "string"
                         },
@@ -1767,10 +1802,12 @@
                           "additionalProperties": false,
                           "properties": {
                             "required_ticks": {
+                              "description": "仅用于战斗、追逐、倒计时或明确需要多个时间片的计时旅行；普通旅行必须省略。",
                               "minimum": 1,
                               "type": "integer"
                             },
                             "to": {
+                              "description": "目标场景 guide 的结构 ID，例如 02-旧灯塔.md。",
                               "minLength": 1,
                               "type": "string"
                             }
@@ -2180,6 +2217,7 @@
                   },
                   "facts": {
                     "additionalProperties": false,
+                    "description": "世界事实或目前所有 PC 已共享的信息；分头行动中仅某个角色获知的内容必须写入 knowledge。",
                     "minProperties": 1,
                     "properties": {
                       "known_clues": {
@@ -2381,11 +2419,38 @@
                     "minItems": 1,
                     "type": "array"
                   },
+                  "knowledge": {
+                    "additionalProperties": {
+                      "additionalProperties": false,
+                      "minProperties": 1,
+                      "properties": {
+                        "add": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array",
+                          "uniqueItems": true
+                        },
+                        "remove": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array",
+                          "uniqueItems": true
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "description": "按精确角色名记录仅该角色当前知道的信息增删；用于分头行动的感知隔离。",
+                    "minProperties": 1,
+                    "type": "object"
+                  },
                   "outcomes": {
                     "additionalProperties": {
                       "minLength": 1,
                       "type": "string"
                     },
+                    "description": "按精确角色名记录每个已提交 action 的裁定结果。",
                     "type": "object"
                   },
                   "position_updates": {
@@ -2393,6 +2458,7 @@
                       "minLength": 1,
                       "type": "string"
                     },
+                    "description": "可选；只记录非旅行角色在原场景内确实发生的局部位置变化。旅行角色的位置只能写在 travel_results.position；角色未移动时省略。",
                     "type": "object"
                   },
                   "rulings": {

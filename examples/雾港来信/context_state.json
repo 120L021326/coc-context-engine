@@ -15,9 +15,13 @@
     "02-旧灯塔.md": {"phase": "exploration", "npcs": [], "summary": "小红抵达旧灯塔外的上锁入口。", "rules": []}
   },
   "facts": {
-    "known_clues": ["港务登记簿缺少一页", "旧灯塔入口通常上锁"],
+    "known_clues": ["旧灯塔入口通常上锁"],
     "unrevealed": ["雾笛管破裂造成怪声"],
     "pending": []
+  },
+  "knowledge": {
+    "小明": ["港务登记簿缺少一页"],
+    "小红": []
   },
   "items": {
     "blue-wax-key": {"label": "蓝蜡铜钥匙", "holder": {"type": "character", "id": "小红"}}

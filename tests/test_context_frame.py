@@ -193,6 +193,32 @@ class ContextV4Tests(Fixture):
         self.assertEqual(state.positions["ming"], "灯塔外入口")
         self.assertNotIn("ming", state.transits)
 
+    def test_pending_travel_returns_executable_resolution_contract(self):
+        self.start(("ming", "hong"))
+        first = self.call("coc_context_play", {"operation": "submit", "actions": [{"character": "ming", "kind": "travel", "intent": "前往灯塔调查", "travel": {"to": "b.md"}}, {"character": "hong", "kind": "act", "intent": "调查办公室"}]})
+        next_call = first["result"]["next_call"]
+        self.assertEqual(next_call["arguments"], {"operation": "resolve", "target_beat_id": first["result"]["beat_id"]})
+        contract = next_call["resolution_contract"]
+        self.assertEqual(contract["outcomes_required_for"], ["hong", "ming"])
+        self.assertEqual(contract["submitted_intents"], {"hong": "调查办公室", "ming": "前往灯塔调查"})
+        self.assertEqual(contract["travel_results_required"], [{"character": "ming", "destination": "b.md", "allowed_statuses": ["arrived", "blocked"], "position_source": "travel_results.position"}])
+        self.assertEqual(contract["position_updates"]["allowed_for"], ["hong"])
+        self.assertEqual(contract["position_updates"]["forbidden_for"], ["ming"])
+
+        bad = self.call("coc_context_play", {"operation": "resolve", "target_beat_id": first["result"]["beat_id"], "resolution": {"outcomes": {"ming": "抵达", "hong": "调查"}, "travel_results": [{"character": "ming", "status": "arrived", "destination": "b.md", "position": "门外"}], "position_updates": {"ming": "b.md"}}})
+        self.assertFalse(bad["ok"])
+        self.assertEqual(bad["repair"], next_call)
+
+    def test_split_discovery_is_character_knowledge_not_party_fact(self):
+        self.start(("ming", "hong"))
+        result = self.call("coc_context_play", {"operation": "submit", "actions": [{"character": "ming", "kind": "act", "intent": "调查办公室"}], "resolution": {"outcomes": {"ming": "发现登记簿缺页"}, "knowledge": {"ming": {"add": ["登记簿缺页的断口很新"]}}}})
+        self.assertTrue(result["ok"], result)
+        state = self.store.load_active()
+        self.assertEqual(state.knowledge["ming"], ["登记簿缺页的断口很新"])
+        self.assertEqual(state.knowledge["hong"], [])
+        self.assertEqual(state.facts["known_clues"], [])
+        self.assertEqual(result["result"]["narration_packet"]["knowledge"], {"ming": {"add": ["登记簿缺页的断口很新"]}})
+
     def test_loaded_destination_travel_can_resolve_once_and_blocked_stays(self):
         self.state(locations={"ming": "a.md", "hong": "b.md"})
         arrived = self.call("coc_context_play", {"operation": "submit", "actions": [{"character": "ming", "kind": "travel", "intent": "前往 B", "travel": {"to": "b.md"}}], "resolution": {"outcomes": {"ming": "抵达"}, "travel_results": [{"character": "ming", "status": "arrived", "destination": "b.md", "position": "门外"}]}})
@@ -293,6 +319,15 @@ class ContextV4Tests(Fixture):
         resolved = current_turn_contract([{"role": "user", "content": "行动"}, resolved_tool], "行动")
         self.assertEqual(resolved["mode"], "narrate_committed")
         self.assertFalse(resolved["tool_calls_allowed"])
+
+        next_call = {"tool": "coc_context_play", "operation": "resolve", "arguments": {"operation": "resolve", "target_beat_id": "beat-1"}, "resolution_contract": {"position_updates": {"forbidden_for": ["ming"]}}}
+        pending_tool = {"role": "tool", "name": "coc_context_play", "content": json.dumps({"ok": True, "result": {"status": "needs_resolution", "reason": "context", "beat_id": "beat-1", "next_call": next_call}})}
+        pending = current_turn_contract([{"role": "user", "content": "前往灯塔"}, pending_tool], "前往灯塔")
+        self.assertEqual(pending["next_call"], next_call)
+
+        repair_tool = {"role": "tool", "name": "coc_context_play", "content": json.dumps({"ok": False, "error": "bad position", "repair": next_call})}
+        repair = current_turn_contract([{"role": "user", "content": "前往灯塔"}, repair_tool], "前往灯塔")
+        self.assertEqual(repair["repair"], next_call)
 
     def test_v3_state_is_rejected_without_migration(self):
         path = self.coc / "saves/context_state.json"

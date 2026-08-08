@@ -27,9 +27,12 @@ play 只有三条调用路径：
 - `submit`：新动作。确定性且上下文已完整时可同时带 `resolution`；有 checks 时禁止带 resolution。
 - `continue`：只补工具 `waiting_for` 中缺少角色的 actions，可附这些新动作的 checks。不得带 events、rules 或 resolution。
 - `resolve`：只带既有 `target_beat_id + resolution`；不得重发 actions/checks，不得用新 ID 重掷。
-- action 的旅行目标必须是 `actions[].travel.to`；计时旅行用 `required_ticks`。不要提交 beat、participants、moves 或 travel_progress。
+- `actions[].intent` 保持玩家原话的粒度；不要把“调查房间”改写成 guide 中具体线索的检查清单。具体发现只写入 resolution。
+- action 的旅行目标必须是 `actions[].travel.to`；只有计时旅行才用 `required_ticks`，普通旅行省略。不要提交 beat、participants、moves 或 travel_progress。
 - ability check 必须在掷骰前给出 `ability,target,dice,actors,trigger,purpose,stakes.success,stakes.failure`；effect check 不含 target/stakes。
 - 每个 travel action 在 resolution 中恰有一个 `travel_results`：`arrived | blocked | in_transit`。
+- 旅行角色的场景与精确位置完全由 `travel_results.destination/position` 提交；旅行角色禁止出现在 `position_updates`。`position_updates` 仅用于非旅行角色确实发生的场景内移动，未移动时省略。
+- 分头行动中仅某个角色获知的信息写 `resolution.knowledge.<角色>.add`；`facts.known_clues` 只保存世界事实或所有 PC 已共享的信息。
 - 物品仅在玩家明确拿取、转交、丢弃或使用时提交 `item_changes`；发现物品不等于取得。
 
-工具返回 `waiting_for` 时询问列出的精确角色名；返回 `needs_resolution` 时按 `next_call.operation=resolve` 调一次；返回 `resolved` 后工具权限结束，只使用 `narration_packet` 叙述。
+工具返回 `waiting_for` 时询问列出的精确角色名；返回 `needs_resolution` 时直接遵循 `next_call.arguments + next_call.resolution_contract`，不要重新推导 Schema，也不要添加无变化的可选字段；返回 `resolved` 后工具权限结束，只使用 `narration_packet` 叙述。

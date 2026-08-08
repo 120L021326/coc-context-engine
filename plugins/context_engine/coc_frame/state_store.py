@@ -572,6 +572,10 @@ class StateStore:
         rulings = self._rulings(next_state, resolution.get("rulings"), allowed)
         for key in ("known_clues", "unrevealed", "pending"):
             next_state.facts[key] = _delta(next_state.facts[key], (resolution.get("facts") or {}).get(key), f"facts.{key}")
+        for character, changes in (resolution.get("knowledge") or {}).items():
+            if character not in allowed:
+                raise ValueError("knowledge contains an unrelated character")
+            next_state.knowledge[character] = _delta(next_state.knowledge[character], changes, f"knowledge.{character}")
 
         travel_results = self._apply_travel(next_state, beat, resolution.get("travel_results"))
         travel_characters = {name for name, action in beat["declarations"].items() if action["kind"] == "travel"}
@@ -631,6 +635,7 @@ class StateStore:
         recent = {
             "id": beat["id"], "mode": beat["mode"], "actions": deepcopy(beat["declarations"]), "checks": deepcopy(beat["checks"]),
             "rulings": rulings, "outcomes": deepcopy(outcomes), "facts": deepcopy(resolution.get("facts") or {}),
+            "knowledge": deepcopy(resolution.get("knowledge") or {}),
             "travel_results": travel_results, "item_changes": item_changes, "position_updates": deepcopy(resolution.get("position_updates") or {}),
             "character_updates": deepcopy(character_updates),
         }
@@ -645,9 +650,79 @@ class StateStore:
         return next_state.normalized()
 
     @staticmethod
-    def _result(status: str, **values: Any) -> dict[str, Any]:
+    def _result(status: str, *, next_call: dict[str, Any] | None = None, **values: Any) -> dict[str, Any]:
         operation = "continue" if status == "waiting_for" else "resolve" if status == "needs_resolution" else "narrate"
-        return {"status": status, "next_call": {"tool": "coc_context_play" if operation != "narrate" else None, "operation": operation}, **values}
+        default = {"tool": "coc_context_play" if operation != "narrate" else None, "operation": operation}
+        return {"status": status, "next_call": next_call or default, **values}
+
+    @staticmethod
+    def _continue_next_call(beat: dict[str, Any], missing: list[str]) -> dict[str, Any]:
+        return {
+            "tool": "coc_context_play",
+            "operation": "continue",
+            "arguments": {"operation": "continue", "target_beat_id": beat["id"]},
+            "actions_required_for": list(missing),
+            "rule": "Only append actions for actions_required_for; keep each player's stated intent at the same granularity.",
+        }
+
+    @staticmethod
+    def _resolve_next_call(state: ContextState, beat: dict[str, Any]) -> dict[str, Any]:
+        declarations = beat.get("declarations", {})
+        travel_actions = {name: action for name, action in declarations.items() if action.get("kind") == "travel"}
+        check_actors = {name for check in beat.get("checks", {}).values() for name in check.get("actors", [])}
+        allowed = set(beat.get("participants", [])) | set(declarations) | check_actors
+        travel_contracts = []
+        for character, action in sorted(travel_actions.items()):
+            statuses = ["arrived", "blocked"]
+            if "required_ticks" in action.get("travel", {}) or character in state.transits:
+                statuses.append("in_transit")
+            travel_contracts.append(
+                {
+                    "character": character,
+                    "destination": action["travel"]["to"],
+                    "allowed_statuses": statuses,
+                    "position_source": "travel_results.position",
+                }
+            )
+        travel_characters = sorted(travel_actions)
+        non_travel = sorted(allowed.difference(travel_actions))
+        intents = {
+            name: (action.get("intent") or "explicit pass")
+            for name, action in sorted(declarations.items())
+        }
+        return {
+            "tool": "coc_context_play",
+            "operation": "resolve",
+            "arguments": {"operation": "resolve", "target_beat_id": beat["id"]},
+            "resolution_contract": {
+                "outcomes_required_for": sorted(declarations),
+                "submitted_intents": intents,
+                "travel_results_required": travel_contracts,
+                "position_updates": {
+                    "allowed_for": non_travel,
+                    "forbidden_for": travel_characters,
+                    "rule": "Optional in-scene movement only. Omit unchanged characters. A travel character's location and position are fully committed by travel_results.",
+                },
+                "information_boundary": "Use knowledge[character] for discoveries known only by that character; use facts.known_clues only after all PCs share the information.",
+            },
+        }
+
+    def resolution_next_call(self, target_beat_id: str) -> dict[str, Any] | None:
+        """Return a repair-safe contract for an already-persisted beat."""
+        with self._lock:
+            state = self.require_active()
+            beat = state.pending_beats.get(str(target_beat_id))
+            return self._resolve_next_call(state, beat) if beat else None
+
+    def pending_next_call(self, target_beat_id: str) -> dict[str, Any] | None:
+        """Rebuild the authoritative next call after resume or trace compaction."""
+        with self._lock:
+            state = self.require_active()
+            beat = state.pending_beats.get(str(target_beat_id))
+            if not beat:
+                return None
+            missing = [name for name in beat.get("participants", []) if name not in beat.get("declarations", {})]
+            return self._continue_next_call(beat, missing) if missing else self._resolve_next_call(state, beat)
 
     def play(self, operation: str, target_beat_id: str | None = None, actions: Any = None, checks: Any = None, events: Any = None, rules_needed: Any = None, resolution: Any = None, dialogue_turn: int = 0) -> dict[str, Any]:
         with self._lock:
@@ -707,7 +782,7 @@ class StateStore:
             if missing:
                 state.pending_beats[beat["id"]] = beat
                 self.save(state)
-                return self._result("waiting_for", beat_id=beat["id"], waiting_for=missing)
+                return self._result("waiting_for", next_call=self._continue_next_call(beat, missing), beat_id=beat["id"], waiting_for=missing)
 
             destinations = unique([action["travel"]["to"] for action in beat["declarations"].values() if action["kind"] == "travel" and action["travel"]["to"] not in state.scenes])
             context_rules = sorted(set(beat.get("rules_needed", [])).difference(select_rule_bundles(state)))
@@ -715,15 +790,15 @@ class StateStore:
                 beat["context_ready"] = True
                 state.pending_beats[beat["id"]] = beat
                 self.save(state)
-                return self._result("needs_resolution", reason="context", beat_id=beat["id"], destinations=[{"scene": name, "was_loaded": False} for name in destinations], rules_loaded=context_rules, checks=beat["checks"])
+                return self._result("needs_resolution", next_call=self._resolve_next_call(state, beat), reason="context", beat_id=beat["id"], destinations=[{"scene": name, "was_loaded": False} for name in destinations], rules_loaded=context_rules, checks=beat["checks"])
             if beat["checks"]:
                 state.pending_beats[beat["id"]] = beat
                 self.save(state)
-                return self._result("needs_resolution", reason="checks", beat_id=beat["id"], checks=beat["checks"])
+                return self._result("needs_resolution", next_call=self._resolve_next_call(state, beat), reason="checks", beat_id=beat["id"], checks=beat["checks"])
             if resolution is None:
                 state.pending_beats[beat["id"]] = beat
                 self.save(state)
-                return self._result("needs_resolution", reason="resolution", beat_id=beat["id"])
+                return self._result("needs_resolution", next_call=self._resolve_next_call(state, beat), reason="resolution", beat_id=beat["id"])
             next_state = self._resolve(state, beat, resolution, dialogue_turn)
             self.save(next_state)
             recent = next_state.recent_beats[-1]
@@ -735,7 +810,8 @@ class StateStore:
         known_facts = (beat.get("facts") or {}).get("known_clues", {})
         return {
             "actions": beat.get("actions", {}), "checks": checks, "rulings": beat.get("rulings", []), "outcomes": beat.get("outcomes", {}),
-            "facts": {"known_clues": known_facts} if known_facts else {}, "travel_results": beat.get("travel_results", []), "item_changes": beat.get("item_changes", []),
+            "facts": {"known_clues": known_facts} if known_facts else {}, "knowledge": beat.get("knowledge", {}),
+            "travel_results": beat.get("travel_results", []), "item_changes": beat.get("item_changes", []),
             "instruction": "Narrate only this packet and loaded visible scene facts. Use exact character names, never second-person PC pronouns.",
         }
 

@@ -149,4 +149,12 @@ class CocFrameEngine(ContextEngine):
             else: raise ValueError(f"未知 context engine tool: {name}")
             return json.dumps({"ok": True, "result": result}, ensure_ascii=False, sort_keys=True)
         except Exception as exc:
-            return json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False, sort_keys=True)
+            payload: dict[str, Any] = {"ok": False, "error": str(exc)}
+            if name == "coc_context_play" and args.get("operation") == "resolve":
+                try:
+                    repair = self._assembler().store.resolution_next_call(str(args.get("target_beat_id", "")))
+                    if repair:
+                        payload["repair"] = repair
+                except Exception:
+                    pass
+            return json.dumps(payload, ensure_ascii=False, sort_keys=True)
