@@ -20,6 +20,9 @@ RULE_FILES = {
     "endgame": "skills/coc7e-endgame/SKILL.md",
 }
 RULE_ORDER = tuple(RULE_FILES)
+REQUESTABLE_RULES = (
+    "skills", "combat", "sanity", "chase", "monsters", "healing", "keeper", "endgame",
+)
 PHASE_RULES = {"exploration": (), "combat": ("combat",), "sanity": ("sanity",), "chase": ("chase",), "healing": ("healing",), "endgame": ("endgame",)}
 def rule_path(repository_root: Path, bundle: str) -> Path:
     if bundle not in RULE_FILES:

@@ -16,7 +16,44 @@ description: 通过 coc_frame Context Engine v3 运行 CoC 7e 游戏；用于列
 
 玩家已明确模组和角色时直接 setup，不先 catalog。`start=true` 只用于玩家明确开始新游戏；resume 只用 session。
 
-普通确定性动作以一次 `play(actions + resolution)` 提交。检定先提交 actions/checks，未加载的目的地或规则先提交 actions/`rules_needed`；收到 `needs_resolution` 后只用返回的 `beat_id` 再提交一次 resolution。`waiting_for` 只征集列出的角色；`resolved` 只叙述已经提交的结果，不再调用工具。
+四工具最小调用示例：
+
+```json
+{"kinds":["modules","characters","saves"]}
+{"module":"catalog 返回的 module id","characters":["精确角色名"],"start":true}
+{"operation":"save","label":"可选名称","close":false}
+{"operation":"resume","save_id":"catalog 返回的 save id"}
+{"operation":"discard","confirm":true}
+```
+
+第一行只传给 `catalog`，第二行只传给 `setup`，后三行分别是 `session` 的三种 operation。不要把不同工具的字段混用。catalog 返回后直接展示；setup 返回 `next_step=narrate_opening`、session 返回 `next_step=narrate_resume` 后直接叙述，当前用户回合不再调用工具。
+
+## `play` 的严格结构
+
+每项 action 只能使用一种结构；字段不可换层级：
+
+```json
+{"character":"甲","kind":"act","intent":"玩家声明的行动"}
+{"character":"甲","kind":"pass"}
+{"character":"甲","kind":"travel","intent":"玩家声明的移动","travel":{"to":"NN-场景.md"}}
+```
+
+- `act/travel` 的 `intent` 必填；只有玩家明确放弃才用 `pass`。
+- `travel.to` 必须嵌套在 `travel` 对象内；`required_progress` 可选，仅计时赶路需要时填写。
+- 检定必须提交 `id,dice,actors,trigger`；有 `target` 时同时提交 `ability`。检定成败写入 `outcomes`，不重复写成 `rulings`。
+- `rulings` 只记录不靠掷骰的场景、状态、持有物或资源裁定。
+
+严格按工具返回状态继续：
+
+| 情形/返回 | 本次或下一次唯一调用 |
+|---|---|
+| 普通确定性行动 | 一次 `play(actions, resolution)` |
+| 需要检定 | `play(actions, checks)` → `needs_resolution` 后 `play(target_beat_id, resolution)` |
+| 未加载目的地或规则 | `play(actions, rules_needed?)` → guide/规则加载后 `play(target_beat_id, resolution)` |
+| `waiting_for` | 只提交 `play(target_beat_id, actions=[缺少角色])` |
+| `resolved` | 不再调用工具，只叙述已提交结果 |
+
+第二次结算调用不要重发 actions/checks，不得用新 check ID 重掷。一次玩家输入中可把多名角色的行动放在同一个 actions 数组；不要逐角色拆成多次调用。不要向玩家播报参数修正过程。
 
 引擎只处理掷骰、同步、结构校验和状态写入。剧情裁定由 Keeper 写入 resolution。不得提交 beat/participants，不得把未执行的玩家行动改成 `pass`。
 

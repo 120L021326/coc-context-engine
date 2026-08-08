@@ -6,6 +6,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import jsonschema
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT / "plugins" / "context_engine"))
 
@@ -79,6 +81,69 @@ class ContextV3Tests(Fixture):
         self.start()
         rejected = self.call("coc_context_play", {"beat": {"kind": "combat"}})
         self.assertFalse(rejected["ok"])
+
+    def test_public_schemas_encode_runtime_required_fields(self):
+        schemas = {item["name"]: item["parameters"] for item in self.engine.get_tool_schemas()}
+        for parameters in schemas.values():
+            jsonschema.Draft202012Validator.check_schema(parameters)
+
+        play = schemas["coc_context_play"]
+        valid = {
+            "actions": [
+                {"character": "hong", "kind": "travel", "intent": "go to b", "travel": {"to": "b.md"}},
+                {"character": "ming", "kind": "act", "intent": "search the office"},
+            ],
+            "checks": [{"id": "ming-spot", "ability": "Spot Hidden", "dice": "1d100", "actors": ["ming"], "trigger": "declared", "target": 45}],
+        }
+        jsonschema.validate(valid, play)
+
+        invalid_calls = [
+            {"actions": [{"character": "hong", "kind": "travel", "intent": "go", "to": "b.md"}]},
+            {"actions": [{"character": "hong", "kind": "travel", "travel": {"to": "b.md"}}]},
+            {"actions": [{"character": "ming", "kind": "act"}]},
+            {"checks": [{"id": "ming-spot", "dice": "1d100", "actors": ["ming"], "trigger": "declared", "target": 45}]},
+            {"events": [{"type": "danger", "scope": {"type": "characters"}}]},
+            {"participants": ["ming"]},
+        ]
+        for value in invalid_calls:
+            with self.subTest(value=value), self.assertRaises(jsonschema.ValidationError):
+                jsonschema.validate(value, play)
+
+        session = schemas["coc_context_session"]
+        jsonschema.validate({"operation": "save", "close": True}, session)
+        jsonschema.validate({"operation": "resume", "save_id": "save-1"}, session)
+        jsonschema.validate({"operation": "discard", "confirm": True}, session)
+        for value in ({"operation": "resume"}, {"operation": "discard", "confirm": False}, {"operation": "save", "save_id": "wrong-field"}):
+            with self.subTest(value=value), self.assertRaises(jsonschema.ValidationError):
+                jsonschema.validate(value, session)
+
+    def test_split_travel_and_check_example_needs_no_structural_repair(self):
+        self.start(("ming", "hong"))
+        arguments = {
+            "actions": [
+                {"character": "hong", "kind": "travel", "intent": "go to b", "travel": {"to": "b.md"}},
+                {"character": "ming", "kind": "act", "intent": "search the office"},
+            ],
+            "checks": [{"id": "ming-spot", "ability": "Spot Hidden", "dice": "1d100", "actors": ["ming"], "trigger": "declared", "target": 45}],
+        }
+        play = next(item for item in self.engine.get_tool_schemas() if item["name"] == "coc_context_play")
+        jsonschema.validate(arguments, play["parameters"])
+        result = self.call("coc_context_play", arguments)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["result"]["status"], "needs_resolution")
+        self.assertEqual(result["result"]["reason"], "context")
+        self.assertEqual(result["result"]["destinations"], ["b.md"])
+
+    def test_runtime_rejects_bad_public_shape_before_state_mutation(self):
+        self.start(("ming", "hong"))
+        before = self.engine._assembler().store.load_active().to_dict()
+        bad = self.call("coc_context_play", {
+            "actions": [{"character": "hong", "kind": "travel", "intent": "go to b", "to": "b.md"}],
+        })
+        self.assertFalse(bad["ok"])
+        self.assertIn("actions[0].travel.to", bad["error"])
+        after = self.engine._assembler().store.load_active().to_dict()
+        self.assertEqual(after, before)
 
     def test_one_and_many_characters_share_setup_path(self):
         started = self.call("coc_context_setup", {"module": "demo", "characters": ["ming"], "start": True})
@@ -298,9 +363,9 @@ class ContextV3Tests(Fixture):
 
     def test_targeted_check_requires_and_preserves_ability(self):
         self.start()
-        missing = self.call("coc_context_play", {"actions": [{"character": "ming", "kind": "act", "intent": "look"}], "checks": [{"id": "spot", "dice": "1d100", "actors": ["ming"], "target": 45}]})
+        missing = self.call("coc_context_play", {"actions": [{"character": "ming", "kind": "act", "intent": "look"}], "checks": [{"id": "spot", "dice": "1d100", "actors": ["ming"], "trigger": "declared", "target": 45}]})
         self.assertFalse(missing["ok"])
-        result = self.call("coc_context_play", {"actions": [{"character": "ming", "kind": "act", "intent": "look"}], "checks": [{"id": "spot", "ability": "Spot Hidden", "dice": "1d100", "actors": ["ming"], "target": 45}]})
+        result = self.call("coc_context_play", {"actions": [{"character": "ming", "kind": "act", "intent": "look"}], "checks": [{"id": "spot", "ability": "Spot Hidden", "dice": "1d100", "actors": ["ming"], "trigger": "declared", "target": 45}]})
         self.assertEqual(result["result"]["checks"]["spot"]["ability"], "Spot Hidden")
 
     def test_save_resume_keeps_multiple_pending_beats_and_schema_is_v3(self):

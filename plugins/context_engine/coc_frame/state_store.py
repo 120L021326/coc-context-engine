@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from .model import ContextState, PreparationState, phase, unique
-from .routing import RULE_FILES, select_rule_bundles
+from .routing import REQUESTABLE_RULES, select_rule_bundles
 
 
 def _write(path: Path, value: Any) -> None:
@@ -230,11 +230,11 @@ class StateStore:
                 raise ValueError(f"{character} cannot act: {state.eligibility[character]['reason'] or 'state restriction'}")
             intent = str(row.get("intent", "pass" if kind == "pass" else "")).strip()
             if kind != "pass" and not intent:
-                raise ValueError("act and travel require intent")
+                raise ValueError("actions[].intent is required for act and travel")
             travel = row.get("travel") or {}
             if kind == "travel":
                 if not isinstance(travel, dict) or not travel.get("to"):
-                    raise ValueError("travel requires travel.to")
+                    raise ValueError("travel requires actions[].travel.to; do not put to at the action top level")
                 destination = _name(travel["to"], "travel destination")
                 self.resolve_scene(state.module, destination)
                 travel = deepcopy(travel)
@@ -384,7 +384,7 @@ class StateStore:
                 if key in update:
                     value = str(update[key]) if key == "summary" else _list(update[key], key)
                     if key == "rules":
-                        unknown = set(value).difference(RULE_FILES)
+                        unknown = set(value).difference(REQUESTABLE_RULES)
                         if unknown:
                             raise ValueError("unknown scene rule bundle: " + ", ".join(sorted(unknown)))
                     next_state.scenes[scene][key] = value
@@ -446,7 +446,7 @@ class StateStore:
             state.recover_eligibility()
             actions_map = self._actions(state, actions)
             requested_rules = _list(rules_needed, "rules_needed")
-            unknown_rules = set(requested_rules).difference(RULE_FILES)
+            unknown_rules = set(requested_rules).difference(REQUESTABLE_RULES)
             if unknown_rules:
                 raise ValueError("unknown rule bundle: " + ", ".join(sorted(unknown_rules)))
             requested_rules = [rule for rule in requested_rules if rule != "core-check"]

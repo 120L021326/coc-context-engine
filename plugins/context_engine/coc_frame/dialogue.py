@@ -243,7 +243,7 @@ def current_turn_contract(request_messages: list[dict[str, Any]] | None, incomin
             return {"mode": "complete_setup", "instruction": "Use coc_context_setup only. Supply known choices, ask only for missing choices, and set start=true only when the player explicitly begins.", "missing": missing or []}
         return {"mode": "decide_and_commit", "instruction": "Use the loaded guide and state to adjudicate. Ordinary deterministic actions use one coc_context_play with actions+resolution. New destination travel or requested rules use a context-loading first call."}
     if not tool_result.get("ok"):
-        return {"mode": "repair_tool_call", "instruction": "Correct only the structural tool error while preserving every player intent. Never replace an action with pass. If repair would change intent, explain the issue and ask the player instead of calling another tool.", "error": tool_result.get("error", "unknown tool error")}
+        return {"mode": "repair_tool_call", "instruction": "Use the public tool schema and the exact error below to make at most one corrected call. Preserve every player intent, never replace an action with pass, do not inspect files, and do not narrate parameter repair. If repair would change intent, ask the player instead of calling again.", "error": tool_result.get("error", "unknown tool error")}
     result = tool_result.get("result") or {}
     if tool_name == "coc_context_catalog":
         return {"mode": "use_catalog_result", "instruction": "The catalog call is complete. Never call catalog again in this user turn. Present the exact available data below and ask the player to choose. Call setup/session only if the player already supplied an unambiguous choice. Do not scan files.", "catalog": result}
