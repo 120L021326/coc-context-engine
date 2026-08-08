@@ -291,6 +291,7 @@ class CocFrameEngine(ContextEngine):
                 "name": "coc_context_session",
                 "description": "只处理存档生命周期，不推进剧情。save 保存当前状态；resume 恢复指定 v3 save；discard 必须玩家明确确认。恢复后直接按 next_step=narrate_resume 叙述。",
                 "parameters": {
+                    "type": "object",
                     "oneOf": [
                         {"type": "object", "additionalProperties": False, "properties": {"operation": {"type": "string", "enum": ["save"]}, "label": {"type": "string"}, "close": {"type": "boolean"}}, "required": ["operation"]},
                         {"type": "object", "additionalProperties": False, "properties": {"operation": {"type": "string", "enum": ["resume"]}, "save_id": {**text, "description": "catalog 返回的存档 id。"}}, "required": ["operation", "save_id"]},

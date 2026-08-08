@@ -85,6 +85,7 @@ class ContextV3Tests(Fixture):
     def test_public_schemas_encode_runtime_required_fields(self):
         schemas = {item["name"]: item["parameters"] for item in self.engine.get_tool_schemas()}
         for parameters in schemas.values():
+            self.assertEqual(parameters.get("type"), "object", "DeepSeek requires every function schema root to declare type=object")
             jsonschema.Draft202012Validator.check_schema(parameters)
 
         play = schemas["coc_context_play"]
