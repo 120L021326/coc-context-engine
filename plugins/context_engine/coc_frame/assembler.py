@@ -87,8 +87,6 @@ class FrameAssembler:
             pending_rules.extend(beat.get("rules_needed", []))
         scene_names = sorted(set(state.scenes) | {scene for values in pending_destinations.values() for scene in values}, key=str.casefold)
         paths = [self.store.resolve_scene(state.module, scene) for scene in scene_names]
-        note = self.store.guide_dir(state.module) / "核对笔记.md"
-        if note.is_file(): paths.append(note)
         for bundle in select_rule_bundles(state, unique(pending_rules)): paths.append(rule_path(self.repository_root, bundle))
         labels: list[str] = []; blocks: list[str] = []
         seen: set[Path] = set()
@@ -111,7 +109,7 @@ class FrameAssembler:
             if source: labels.append(source[0]); blocks.append(source[1])
         canonical = "\nThis is spoiler-free setup. Do not load module overview, scenes, or secrets.\n" + "".join(blocks)
         route = "\n===== SETUP STATE =====\n" + json.dumps({**preparation.to_dict(), "missing": preparation.missing}, ensure_ascii=False, indent=2, sort_keys=True)
-        if preparation.character_creation:
+        if preparation.character_creation_active:
             for bundle in ("character-creation", "skills"):
                 source = self._read(rule_path(self.repository_root, bundle)); labels.append(source[0]); route += source[1]  # type: ignore[index]
         return canonical, route, labels
@@ -168,7 +166,7 @@ class FrameAssembler:
             for beat_id, pending in active.pending_beats.items():
                 missing = [name for name in pending.get("participants", []) if name not in pending.get("declarations", {})]
                 waits.append({"id": beat_id, "mode": pending.get("mode"), "waiting_for": missing, "scenes": pending.get("scenes", [])})
-            pending_hint = "\n===== TIME AND SYNCHRONIZATION =====\n" + json.dumps({"timeline": active.timeline, "eligibility": active.eligibility, "transits": active.transits, "pending_beats": waits}, ensure_ascii=False, sort_keys=True) + "\nUse coc_context_play only; submit semantic actions/events, never participants.\n"
+            pending_hint = "\n===== TIME AND SYNCHRONIZATION =====\n" + json.dumps({"timeline": active.timeline, "eligibility": active.eligibility, "transits": active.transits, "pending_beats": waits}, ensure_ascii=False, sort_keys=True) + "\nSubmit story semantics, never beat kinds or participants.\n"
         # request_messages is the already-selected API request and may omit the
         # assistant/tool pair from earlier iterations in this same user turn.
         # Hermes passes the durable, complete trajectory separately.

@@ -44,9 +44,9 @@ PDF 位于 `coc/mod/<模组名>/`，输出 `coc/build/modules/<模组名>.txt`�
 ```
 
 - `id` 必须与 `coc/build/guides/<模组名>/` 的目录名完全一致。
-- `player_summary` 只供 `coc_context_list_modules` 展示，严禁写入守秘人秘密。
+- `player_summary` 只供 `coc_context_catalog` 展示，严禁写入守秘人秘密。
 - `entry_scene` 必须是该 guide 内真实存在的单个 Markdown 文件名，不得使用绝对路径、子目录或 `..`。
-- `coc_context_setup(start=true)` 从 manifest 读取起始场景；不要让 Agent 猜测或传入场景路径。
+- `coc_context_setup({"operation":"start"})` 从 manifest 读取起始场景；不要让 Agent 猜测或传入场景路径。
 
 ## guide 文件规范
 

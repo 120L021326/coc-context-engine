@@ -1,16 +1,17 @@
-# CoC Context Engine v3
+# CoC Context Engine v4
 
-`coc_frame 3.0.3` 每轮重建 canonical、route、volatile 三段上下文，只压缩已提交的旧对话。
+`coc_frame 4.0.0` 每轮重建 canonical、route、volatile，只压缩已经结构化提交的旧对话。
 
-公开工具只有四个：
+公开工具只有 `coc_context_catalog`、`coc_context_setup`、`coc_context_play`、`coc_context_session`。除 catalog 外，所有工具都要求 `operation`；setup、play、session 用互斥 `oneOf` 分支，所有根 schema 均显式为 `type=object, additionalProperties=false`。
 
-- `coc_context_catalog`：列出无剧透模组、角色和存档。
-- `coc_context_setup`：准备并开始新游戏。
-- `coc_context_play`：提交动作、检定、显式规则请求和模型裁定。
-- `coc_context_session`：保存、恢复或丢弃。
+状态 schema v4 使用独立 `locations`、`positions`、`items` 与 `transits`。旅行只由 `travel_results` 表达，物品只由 `item_changes` 表达，机械角色状态只由 `character_updates` 表达。公开接口不存在 `moves`、`travel_progress`、通用 position 深合并或剧情关键词门禁。
 
-引擎只负责结构校验、骰点、同步、时间线和原子状态；剧情结果由模型通过 resolution 提交。规则不按玩家文字匹配，旅行不使用固定出口或线索门禁。
+`play` 返回 `next_call.operation`：
 
-工具 schema 使用互斥 action 结构并表达条件必填字段：`actions[].intent`、`actions[].travel.to`、定向检定的 `ability`、事件 scope IDs，以及 session 各 operation 的专属参数。
+- `continue`：只补 `waiting_for` 角色的 actions；
+- `resolve`：只提交同一 beat 的 resolution；
+- `narrate`：禁止继续调用工具，只使用过滤后的 `narration_packet`。
 
-未加载目的地的 travel 会先保存 pending beat，使下一次 route 加载目标 guide；模型随后提交 moves、position、rulings 和 outcomes。状态保持 schema v3，保存/恢复包含未完成旅行与检定。
+未加载目的地先保存 beat，使下一次 Route 同时加载来源与目标 guide；模型再裁定 arrived、blocked 或 in_transit。hidden checks 保留在 durable beat 中，但不会进入玩家叙事包。
+
+唯一公开契约源是 `contracts.py`。运行 `python coc/scripts/check_context_contracts.py --write` 确定性更新快照；CI 使用无参数模式检查快照与 examples。

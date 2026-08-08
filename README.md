@@ -1,24 +1,30 @@
 # CoC AI 跑团（Hermes Skill）
 
-面向《克苏鲁的呼唤》第七版的 Keeper Skill、模组 guide 工作流和 Hermes 上下文引擎。本仓库不包含规则书或商业模组正文。
+面向《克苏鲁的呼唤》第七版的 Keeper Skill、场景 guide 工作流和 Hermes 上下文引擎。本仓库不包含规则书或商业模组正文。
 
-## v3 上下文工程
+## v4 上下文工程
 
-`coc_frame 3.0.3` 每次模型调用都重建 canonical、route、volatile 三段上下文：完整规则、guide、角色资料和仍有角色占用的场景保持完整；只有对话会压缩。一个或多个调查员均使用同一流程。
+`coc_frame 4.0.0` 在每次模型调用前重建 canonical → route → volatile 三段上下文。SOUL、Skill、核心规则、模组总览和角色卡形成稳定前缀；route 完整加载仍有角色占用的场景、待裁定目的地和明确请求的规则；volatile 放结构化状态、单一下一步合同与有界对话。只有已经提交的旧对话会被压缩。
 
-公开工具仅有 `coc_context_catalog`、`coc_context_setup`、`coc_context_play`、`coc_context_session`。模型通过 `play` 提交动作、检定、规则请求和剧情裁定；引擎只负责结构校验、骰点、同步、时间线和状态写入，不根据文字或线索判断剧情。
+公开工具严格只有四个：
 
-详见 [上下文工程说明](docs/上下文工程说明.md) 与 [插件说明](plugins/context_engine/coc_frame/README.md)。
+- `coc_context_catalog({"kinds":[...]})`
+- `coc_context_setup({"operation":"...",...})`
+- `coc_context_play({"operation":"submit|continue|resolve",...})`
+- `coc_context_session({"operation":"save|resume|discard",...})`
+
+模型负责全部剧情语义裁定；引擎只负责 schema、骰点、同步、时间线、旅行/物品一致性和原子状态提交。一个角色与多个角色使用相同流程。详见 [上下文工程说明](docs/上下文工程说明.md)、[插件说明](plugins/context_engine/coc_frame/README.md) 与 [可验证调用案例](examples/context-tool-calls.json)。
 
 ## 运行检查
 
 ```powershell
+python coc/scripts/check_context_contracts.py
 python coc/scripts/doctor.py
 python -m unittest discover -s tests -v
 ```
 
-每个可选模组位于 `coc/build/guides/<模组>/`，并需要 `manifest.json`、`00-总览.md` 与入口场景。角色卡位于 `coc/saves/characters/<角色>/core.md`。活动状态为 `coc/saves/context_state.json`；命名存档在 `coc/saves/sessions/`。
+模组 guide 位于 `coc/build/guides/<模组>/`，需要 `manifest.json`、`00-总览.md` 与入口场景。guide manifest 的 `schema_version: 1` 是独立目录格式，不是运行状态版本。角色卡兼容 `coc/saves/characters/<角色>.md` 与 `coc/saves/characters/<角色>/core.md`。
 
 ## 破坏性升级
 
-v3 不迁移 v1/v2 活动状态或结构化存档。升级时保留角色卡、模组、guide 和规则文件，删除旧运行状态后从 idle 创建新的 v3 跑团。
+v4 不迁移 v3 活动状态或结构化存档。部署时保留角色卡、模组、guide、规则和展示材料，删除 `context_state.json`、`preparation_state.json` 与 `saves/sessions/` 中的 v3 存档，再从 idle 创建新会话。

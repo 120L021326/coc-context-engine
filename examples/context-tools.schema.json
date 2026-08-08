@@ -1,0 +1,2839 @@
+{
+  "schema_version": 1,
+  "tools": [
+    {
+      "description": "列出无剧透模组、角色或 v4 存档。每个玩家回合最多调用一次；选择已明确时不要调用。",
+      "name": "coc_context_catalog",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "kinds": {
+            "items": {
+              "enum": [
+                "modules",
+                "characters",
+                "saves"
+              ],
+              "type": "string"
+            },
+            "minItems": 1,
+            "type": "array",
+            "uniqueItems": true
+          }
+        },
+        "required": [
+          "kinds"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "description": "新游戏准备与建卡。必须提供 operation；开局返回 narrate_opening 后停止调用工具并直接叙述。",
+      "name": "coc_context_setup",
+      "parameters": {
+        "additionalProperties": false,
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "anyOf": [
+              {
+                "required": [
+                  "module"
+                ]
+              },
+              {
+                "required": [
+                  "characters"
+                ]
+              }
+            ],
+            "properties": {
+              "characters": {
+                "items": {
+                  "description": "当前会话中的精确角色名。",
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "minItems": 1,
+                "type": "array",
+                "uniqueItems": true
+              },
+              "module": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "operation": {
+                "enum": [
+                  "select"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "operation"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "operation": {
+                "enum": [
+                  "begin_character"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "operation"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "operation": {
+                "enum": [
+                  "update_character"
+                ],
+                "type": "string"
+              },
+              "patch": {
+                "additionalProperties": false,
+                "minProperties": 1,
+                "properties": {
+                  "age": {
+                    "minimum": 15,
+                    "type": "integer"
+                  },
+                  "attributes": {
+                    "additionalProperties": false,
+                    "minProperties": 1,
+                    "properties": {
+                      "APP": {
+                        "maximum": 100,
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      "CON": {
+                        "maximum": 100,
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      "DEX": {
+                        "maximum": 100,
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      "EDU": {
+                        "maximum": 100,
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      "INT": {
+                        "maximum": 100,
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      "POW": {
+                        "maximum": 100,
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      "SIZ": {
+                        "maximum": 100,
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      "STR": {
+                        "maximum": 100,
+                        "minimum": 1,
+                        "type": "integer"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "background": {
+                    "additionalProperties": {
+                      "type": "string"
+                    },
+                    "type": "object"
+                  },
+                  "creation_method": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "equipment": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "gender": {
+                    "type": "string"
+                  },
+                  "luck": {
+                    "maximum": 100,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "name": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "occupation": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "skills": {
+                    "additionalProperties": {
+                      "maximum": 100,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "type": "object"
+                  },
+                  "weapons": {
+                    "items": {
+                      "type": "object"
+                    },
+                    "type": "array"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "required": [
+              "operation",
+              "patch"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "add_to_session": {
+                "type": "boolean"
+              },
+              "character": {
+                "additionalProperties": false,
+                "properties": {
+                  "age": {
+                    "minimum": 15,
+                    "type": "integer"
+                  },
+                  "attributes": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "APP": {
+                        "maximum": 100,
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      "CON": {
+                        "maximum": 100,
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      "DEX": {
+                        "maximum": 100,
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      "EDU": {
+                        "maximum": 100,
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      "INT": {
+                        "maximum": 100,
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      "POW": {
+                        "maximum": 100,
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      "SIZ": {
+                        "maximum": 100,
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      "STR": {
+                        "maximum": 100,
+                        "minimum": 1,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "STR",
+                      "CON",
+                      "SIZ",
+                      "DEX",
+                      "APP",
+                      "INT",
+                      "POW",
+                      "EDU"
+                    ],
+                    "type": "object"
+                  },
+                  "background": {
+                    "additionalProperties": {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "minProperties": 2,
+                    "type": "object"
+                  },
+                  "creation_method": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "equipment": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "gender": {
+                    "type": "string"
+                  },
+                  "luck": {
+                    "maximum": 100,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "name": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "occupation": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "skills": {
+                    "additionalProperties": {
+                      "maximum": 100,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "type": "object"
+                  },
+                  "weapons": {
+                    "items": {
+                      "type": "object"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "name",
+                  "occupation",
+                  "attributes",
+                  "luck",
+                  "skills",
+                  "background",
+                  "equipment"
+                ],
+                "type": "object"
+              },
+              "operation": {
+                "enum": [
+                  "finalize_character"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "operation",
+              "character",
+              "add_to_session"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "characters": {
+                "items": {
+                  "description": "当前会话中的精确角色名。",
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "minItems": 1,
+                "type": "array",
+                "uniqueItems": true
+              },
+              "module": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "operation": {
+                "enum": [
+                  "start"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "operation"
+            ],
+            "type": "object"
+          }
+        ],
+        "properties": {
+          "add_to_session": {
+            "type": "boolean"
+          },
+          "character": {
+            "additionalProperties": false,
+            "properties": {
+              "age": {
+                "minimum": 15,
+                "type": "integer"
+              },
+              "attributes": {
+                "additionalProperties": false,
+                "properties": {
+                  "APP": {
+                    "maximum": 100,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "CON": {
+                    "maximum": 100,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "DEX": {
+                    "maximum": 100,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "EDU": {
+                    "maximum": 100,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "INT": {
+                    "maximum": 100,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "POW": {
+                    "maximum": 100,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "SIZ": {
+                    "maximum": 100,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "STR": {
+                    "maximum": 100,
+                    "minimum": 1,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "STR",
+                  "CON",
+                  "SIZ",
+                  "DEX",
+                  "APP",
+                  "INT",
+                  "POW",
+                  "EDU"
+                ],
+                "type": "object"
+              },
+              "background": {
+                "additionalProperties": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "minProperties": 2,
+                "type": "object"
+              },
+              "creation_method": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "equipment": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "gender": {
+                "type": "string"
+              },
+              "luck": {
+                "maximum": 100,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "name": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "occupation": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "skills": {
+                "additionalProperties": {
+                  "maximum": 100,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              "weapons": {
+                "items": {
+                  "type": "object"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "name",
+              "occupation",
+              "attributes",
+              "luck",
+              "skills",
+              "background",
+              "equipment"
+            ],
+            "type": "object"
+          },
+          "characters": {},
+          "module": {},
+          "operation": {},
+          "patch": {
+            "additionalProperties": false,
+            "minProperties": 1,
+            "properties": {
+              "age": {
+                "minimum": 15,
+                "type": "integer"
+              },
+              "attributes": {
+                "additionalProperties": false,
+                "minProperties": 1,
+                "properties": {
+                  "APP": {
+                    "maximum": 100,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "CON": {
+                    "maximum": 100,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "DEX": {
+                    "maximum": 100,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "EDU": {
+                    "maximum": 100,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "INT": {
+                    "maximum": 100,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "POW": {
+                    "maximum": 100,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "SIZ": {
+                    "maximum": 100,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "STR": {
+                    "maximum": 100,
+                    "minimum": 1,
+                    "type": "integer"
+                  }
+                },
+                "type": "object"
+              },
+              "background": {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              "creation_method": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "equipment": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "gender": {
+                "type": "string"
+              },
+              "luck": {
+                "maximum": 100,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "name": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "occupation": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "skills": {
+                "additionalProperties": {
+                  "maximum": 100,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              "weapons": {
+                "items": {
+                  "type": "object"
+                },
+                "type": "array"
+              }
+            },
+            "type": "object"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "description": "活动游戏唯一状态入口。submit 登记新语义；continue 只补 waiting_for；resolve 只结算既有 beat。模型裁定剧情，引擎验证结构一致性。",
+      "name": "coc_context_play",
+      "parameters": {
+        "additionalProperties": false,
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "allOf": [
+              {
+                "anyOf": [
+                  {
+                    "required": [
+                      "actions"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "checks"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "events"
+                    ]
+                  }
+                ]
+              },
+              {
+                "not": {
+                  "required": [
+                    "checks",
+                    "resolution"
+                  ]
+                }
+              }
+            ],
+            "properties": {
+              "actions": {
+                "items": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "character": {
+                          "description": "当前会话中的精确角色名。",
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "intent": {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "kind": {
+                          "enum": [
+                            "act"
+                          ],
+                          "type": "string"
+                        },
+                        "spoken": {
+                          "description": "仅填写玩家实际说出的角色台词；没有则省略。",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "character",
+                        "kind",
+                        "intent"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "character": {
+                          "description": "当前会话中的精确角色名。",
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "kind": {
+                          "enum": [
+                            "pass"
+                          ],
+                          "type": "string"
+                        },
+                        "spoken": {
+                          "description": "仅填写玩家实际说出的角色台词；没有则省略。",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "character",
+                        "kind"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "character": {
+                          "description": "当前会话中的精确角色名。",
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "intent": {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "kind": {
+                          "enum": [
+                            "travel"
+                          ],
+                          "type": "string"
+                        },
+                        "spoken": {
+                          "description": "仅填写玩家实际说出的角色台词；没有则省略。",
+                          "type": "string"
+                        },
+                        "travel": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "required_ticks": {
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "to": {
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "to"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "character",
+                        "kind",
+                        "intent",
+                        "travel"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                },
+                "minItems": 1,
+                "type": "array"
+              },
+              "checks": {
+                "items": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "ability": {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "actors": {
+                          "items": {
+                            "description": "当前会话中的精确角色名。",
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "minItems": 1,
+                          "type": "array",
+                          "uniqueItems": true
+                        },
+                        "bonus": {
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "dice": {
+                          "pattern": "^[0-9]*[dD][0-9]+([+-][0-9]+)?$",
+                          "type": "string"
+                        },
+                        "difficulty": {
+                          "enum": [
+                            "normal",
+                            "hard",
+                            "extreme"
+                          ],
+                          "type": "string"
+                        },
+                        "hidden": {
+                          "type": "boolean"
+                        },
+                        "id": {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "kind": {
+                          "enum": [
+                            "ability"
+                          ],
+                          "type": "string"
+                        },
+                        "penalty": {
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "purpose": {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "stakes": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "failure": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "success": {
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "success",
+                            "failure"
+                          ],
+                          "type": "object"
+                        },
+                        "target": {
+                          "maximum": 100,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "trigger": {
+                          "enum": [
+                            "declared",
+                            "automatic"
+                          ],
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "kind",
+                        "ability",
+                        "target",
+                        "dice",
+                        "actors",
+                        "trigger",
+                        "purpose",
+                        "stakes"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "actors": {
+                          "items": {
+                            "description": "当前会话中的精确角色名。",
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "minItems": 1,
+                          "type": "array",
+                          "uniqueItems": true
+                        },
+                        "dice": {
+                          "pattern": "^[0-9]*[dD][0-9]+([+-][0-9]+)?$",
+                          "type": "string"
+                        },
+                        "hidden": {
+                          "type": "boolean"
+                        },
+                        "id": {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "kind": {
+                          "enum": [
+                            "effect"
+                          ],
+                          "type": "string"
+                        },
+                        "purpose": {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "trigger": {
+                          "enum": [
+                            "declared",
+                            "automatic"
+                          ],
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "kind",
+                        "dice",
+                        "actors",
+                        "trigger",
+                        "purpose"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                },
+                "minItems": 1,
+                "type": "array"
+              },
+              "events": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "response_required": {
+                      "type": "boolean"
+                    },
+                    "scope": {
+                      "oneOf": [
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "type": {
+                              "enum": [
+                                "global"
+                              ],
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "type"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "ids": {
+                              "items": {
+                                "description": "当前会话中的精确角色名。",
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "minItems": 1,
+                              "type": "array",
+                              "uniqueItems": true
+                            },
+                            "type": {
+                              "enum": [
+                                "characters"
+                              ],
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "type",
+                            "ids"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "ids": {
+                              "items": {
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "minItems": 1,
+                              "type": "array",
+                              "uniqueItems": true
+                            },
+                            "type": {
+                              "enum": [
+                                "scenes"
+                              ],
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "type",
+                            "ids"
+                          ],
+                          "type": "object"
+                        }
+                      ]
+                    },
+                    "type": {
+                      "minLength": 1,
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "scope"
+                  ],
+                  "type": "object"
+                },
+                "minItems": 1,
+                "type": "array"
+              },
+              "operation": {
+                "enum": [
+                  "submit"
+                ],
+                "type": "string"
+              },
+              "resolution": {
+                "additionalProperties": false,
+                "properties": {
+                  "character_updates": {
+                    "additionalProperties": {
+                      "additionalProperties": false,
+                      "minProperties": 1,
+                      "properties": {
+                        "conditions": {
+                          "additionalProperties": false,
+                          "minProperties": 1,
+                          "properties": {
+                            "add": {
+                              "items": {
+                                "type": "string"
+                              },
+                              "type": "array",
+                              "uniqueItems": true
+                            },
+                            "remove": {
+                              "items": {
+                                "type": "string"
+                              },
+                              "type": "array",
+                              "uniqueItems": true
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "notes": {
+                          "additionalProperties": false,
+                          "minProperties": 1,
+                          "properties": {
+                            "add": {
+                              "items": {
+                                "type": "string"
+                              },
+                              "type": "array",
+                              "uniqueItems": true
+                            },
+                            "remove": {
+                              "items": {
+                                "type": "string"
+                              },
+                              "type": "array",
+                              "uniqueItems": true
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "stats": {
+                          "additionalProperties": false,
+                          "minProperties": 1,
+                          "properties": {
+                            "hp": {
+                              "type": "integer"
+                            },
+                            "luck": {
+                              "type": "integer"
+                            },
+                            "mp": {
+                              "type": "integer"
+                            },
+                            "san": {
+                              "type": "integer"
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "type": "object"
+                  },
+                  "countdowns": {
+                    "additionalProperties": false,
+                    "minProperties": 1,
+                    "properties": {
+                      "remove": {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array",
+                        "uniqueItems": true
+                      },
+                      "set": {
+                        "additionalProperties": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "remaining": {
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "scope": {
+                              "oneOf": [
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "type": {
+                                      "enum": [
+                                        "global"
+                                      ],
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "type"
+                                  ],
+                                  "type": "object"
+                                },
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "ids": {
+                                      "items": {
+                                        "description": "当前会话中的精确角色名。",
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      "minItems": 1,
+                                      "type": "array",
+                                      "uniqueItems": true
+                                    },
+                                    "type": {
+                                      "enum": [
+                                        "characters"
+                                      ],
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "type",
+                                    "ids"
+                                  ],
+                                  "type": "object"
+                                },
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "ids": {
+                                      "items": {
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      "minItems": 1,
+                                      "type": "array",
+                                      "uniqueItems": true
+                                    },
+                                    "type": {
+                                      "enum": [
+                                        "scenes"
+                                      ],
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "type",
+                                    "ids"
+                                  ],
+                                  "type": "object"
+                                }
+                              ]
+                            }
+                          },
+                          "required": [
+                            "remaining",
+                            "scope"
+                          ],
+                          "type": "object"
+                        },
+                        "type": "object"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "eligibility": {
+                    "additionalProperties": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "can_act": {
+                          "type": "boolean"
+                        },
+                        "reason": {
+                          "type": "string"
+                        },
+                        "until_tick": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "can_act"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "object"
+                  },
+                  "facts": {
+                    "additionalProperties": false,
+                    "minProperties": 1,
+                    "properties": {
+                      "known_clues": {
+                        "additionalProperties": false,
+                        "minProperties": 1,
+                        "properties": {
+                          "add": {
+                            "items": {
+                              "type": "string"
+                            },
+                            "type": "array",
+                            "uniqueItems": true
+                          },
+                          "remove": {
+                            "items": {
+                              "type": "string"
+                            },
+                            "type": "array",
+                            "uniqueItems": true
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "pending": {
+                        "additionalProperties": false,
+                        "minProperties": 1,
+                        "properties": {
+                          "add": {
+                            "items": {
+                              "type": "string"
+                            },
+                            "type": "array",
+                            "uniqueItems": true
+                          },
+                          "remove": {
+                            "items": {
+                              "type": "string"
+                            },
+                            "type": "array",
+                            "uniqueItems": true
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "unrevealed": {
+                        "additionalProperties": false,
+                        "minProperties": 1,
+                        "properties": {
+                          "add": {
+                            "items": {
+                              "type": "string"
+                            },
+                            "type": "array",
+                            "uniqueItems": true
+                          },
+                          "remove": {
+                            "items": {
+                              "type": "string"
+                            },
+                            "type": "array",
+                            "uniqueItems": true
+                          }
+                        },
+                        "type": "object"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "item_changes": {
+                    "items": {
+                      "oneOf": [
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "character": {
+                              "description": "当前会话中的精确角色名。",
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "from_scene": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "item_id": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "label": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "operation": {
+                              "enum": [
+                                "acquire"
+                              ],
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "operation",
+                            "item_id",
+                            "label",
+                            "character",
+                            "from_scene"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "from_character": {
+                              "description": "当前会话中的精确角色名。",
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "item_id": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "operation": {
+                              "enum": [
+                                "transfer"
+                              ],
+                              "type": "string"
+                            },
+                            "to_character": {
+                              "description": "当前会话中的精确角色名。",
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "operation",
+                            "item_id",
+                            "from_character",
+                            "to_character"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "character": {
+                              "description": "当前会话中的精确角色名。",
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "item_id": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "operation": {
+                              "enum": [
+                                "drop"
+                              ],
+                              "type": "string"
+                            },
+                            "to_scene": {
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "operation",
+                            "item_id",
+                            "character",
+                            "to_scene"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "character": {
+                              "description": "当前会话中的精确角色名。",
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "item_id": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "operation": {
+                              "enum": [
+                                "consume"
+                              ],
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "operation",
+                            "item_id",
+                            "character"
+                          ],
+                          "type": "object"
+                        }
+                      ]
+                    },
+                    "minItems": 1,
+                    "type": "array"
+                  },
+                  "outcomes": {
+                    "additionalProperties": {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "type": "object"
+                  },
+                  "position_updates": {
+                    "additionalProperties": {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "type": "object"
+                  },
+                  "rulings": {
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "ability": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "name": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "value": {
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "name"
+                          ],
+                          "type": "object"
+                        },
+                        "basis": {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "character": {
+                          "description": "当前会话中的精确角色名。",
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "result": {
+                          "minLength": 1,
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "character",
+                        "basis",
+                        "result"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  "scenes": {
+                    "additionalProperties": {
+                      "additionalProperties": false,
+                      "minProperties": 1,
+                      "properties": {
+                        "npcs": {
+                          "additionalProperties": false,
+                          "minProperties": 1,
+                          "properties": {
+                            "add": {
+                              "items": {
+                                "type": "string"
+                              },
+                              "type": "array",
+                              "uniqueItems": true
+                            },
+                            "remove": {
+                              "items": {
+                                "type": "string"
+                              },
+                              "type": "array",
+                              "uniqueItems": true
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "phase": {
+                          "enum": [
+                            "chase",
+                            "combat",
+                            "endgame",
+                            "exploration",
+                            "healing",
+                            "sanity"
+                          ],
+                          "type": "string"
+                        },
+                        "rules": {
+                          "additionalProperties": false,
+                          "minProperties": 1,
+                          "properties": {
+                            "add": {
+                              "items": {
+                                "type": "string"
+                              },
+                              "type": "array",
+                              "uniqueItems": true
+                            },
+                            "remove": {
+                              "items": {
+                                "type": "string"
+                              },
+                              "type": "array",
+                              "uniqueItems": true
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "type": "object"
+                  },
+                  "travel_results": {
+                    "items": {
+                      "oneOf": [
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "character": {
+                              "description": "当前会话中的精确角色名。",
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "destination": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "position": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "status": {
+                              "enum": [
+                                "arrived"
+                              ],
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "character",
+                            "status",
+                            "destination",
+                            "position"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "basis": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "character": {
+                              "description": "当前会话中的精确角色名。",
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "position": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "status": {
+                              "enum": [
+                                "blocked"
+                              ],
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "character",
+                            "status",
+                            "position",
+                            "basis"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "character": {
+                              "description": "当前会话中的精确角色名。",
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "destination": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "position": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "status": {
+                              "enum": [
+                                "in_transit"
+                              ],
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "character",
+                            "status",
+                            "destination",
+                            "position"
+                          ],
+                          "type": "object"
+                        }
+                      ]
+                    },
+                    "minItems": 1,
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "outcomes"
+                ],
+                "type": "object"
+              },
+              "rules_needed": {
+                "items": {
+                  "enum": [
+                    "skills",
+                    "combat",
+                    "sanity",
+                    "chase",
+                    "monsters",
+                    "healing",
+                    "keeper",
+                    "endgame"
+                  ],
+                  "type": "string"
+                },
+                "minItems": 1,
+                "type": "array",
+                "uniqueItems": true
+              }
+            },
+            "required": [
+              "operation"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "actions": {
+                "items": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "character": {
+                          "description": "当前会话中的精确角色名。",
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "intent": {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "kind": {
+                          "enum": [
+                            "act"
+                          ],
+                          "type": "string"
+                        },
+                        "spoken": {
+                          "description": "仅填写玩家实际说出的角色台词；没有则省略。",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "character",
+                        "kind",
+                        "intent"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "character": {
+                          "description": "当前会话中的精确角色名。",
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "kind": {
+                          "enum": [
+                            "pass"
+                          ],
+                          "type": "string"
+                        },
+                        "spoken": {
+                          "description": "仅填写玩家实际说出的角色台词；没有则省略。",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "character",
+                        "kind"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "character": {
+                          "description": "当前会话中的精确角色名。",
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "intent": {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "kind": {
+                          "enum": [
+                            "travel"
+                          ],
+                          "type": "string"
+                        },
+                        "spoken": {
+                          "description": "仅填写玩家实际说出的角色台词；没有则省略。",
+                          "type": "string"
+                        },
+                        "travel": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "required_ticks": {
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "to": {
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "to"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "character",
+                        "kind",
+                        "intent",
+                        "travel"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                },
+                "minItems": 1,
+                "type": "array"
+              },
+              "checks": {
+                "items": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "ability": {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "actors": {
+                          "items": {
+                            "description": "当前会话中的精确角色名。",
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "minItems": 1,
+                          "type": "array",
+                          "uniqueItems": true
+                        },
+                        "bonus": {
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "dice": {
+                          "pattern": "^[0-9]*[dD][0-9]+([+-][0-9]+)?$",
+                          "type": "string"
+                        },
+                        "difficulty": {
+                          "enum": [
+                            "normal",
+                            "hard",
+                            "extreme"
+                          ],
+                          "type": "string"
+                        },
+                        "hidden": {
+                          "type": "boolean"
+                        },
+                        "id": {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "kind": {
+                          "enum": [
+                            "ability"
+                          ],
+                          "type": "string"
+                        },
+                        "penalty": {
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "purpose": {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "stakes": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "failure": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "success": {
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "success",
+                            "failure"
+                          ],
+                          "type": "object"
+                        },
+                        "target": {
+                          "maximum": 100,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "trigger": {
+                          "enum": [
+                            "declared",
+                            "automatic"
+                          ],
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "kind",
+                        "ability",
+                        "target",
+                        "dice",
+                        "actors",
+                        "trigger",
+                        "purpose",
+                        "stakes"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "actors": {
+                          "items": {
+                            "description": "当前会话中的精确角色名。",
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "minItems": 1,
+                          "type": "array",
+                          "uniqueItems": true
+                        },
+                        "dice": {
+                          "pattern": "^[0-9]*[dD][0-9]+([+-][0-9]+)?$",
+                          "type": "string"
+                        },
+                        "hidden": {
+                          "type": "boolean"
+                        },
+                        "id": {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "kind": {
+                          "enum": [
+                            "effect"
+                          ],
+                          "type": "string"
+                        },
+                        "purpose": {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "trigger": {
+                          "enum": [
+                            "declared",
+                            "automatic"
+                          ],
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "kind",
+                        "dice",
+                        "actors",
+                        "trigger",
+                        "purpose"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                },
+                "minItems": 1,
+                "type": "array"
+              },
+              "operation": {
+                "enum": [
+                  "continue"
+                ],
+                "type": "string"
+              },
+              "target_beat_id": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "operation",
+              "target_beat_id",
+              "actions"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "operation": {
+                "enum": [
+                  "resolve"
+                ],
+                "type": "string"
+              },
+              "resolution": {
+                "additionalProperties": false,
+                "properties": {
+                  "character_updates": {
+                    "additionalProperties": {
+                      "additionalProperties": false,
+                      "minProperties": 1,
+                      "properties": {
+                        "conditions": {
+                          "additionalProperties": false,
+                          "minProperties": 1,
+                          "properties": {
+                            "add": {
+                              "items": {
+                                "type": "string"
+                              },
+                              "type": "array",
+                              "uniqueItems": true
+                            },
+                            "remove": {
+                              "items": {
+                                "type": "string"
+                              },
+                              "type": "array",
+                              "uniqueItems": true
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "notes": {
+                          "additionalProperties": false,
+                          "minProperties": 1,
+                          "properties": {
+                            "add": {
+                              "items": {
+                                "type": "string"
+                              },
+                              "type": "array",
+                              "uniqueItems": true
+                            },
+                            "remove": {
+                              "items": {
+                                "type": "string"
+                              },
+                              "type": "array",
+                              "uniqueItems": true
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "stats": {
+                          "additionalProperties": false,
+                          "minProperties": 1,
+                          "properties": {
+                            "hp": {
+                              "type": "integer"
+                            },
+                            "luck": {
+                              "type": "integer"
+                            },
+                            "mp": {
+                              "type": "integer"
+                            },
+                            "san": {
+                              "type": "integer"
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "type": "object"
+                  },
+                  "countdowns": {
+                    "additionalProperties": false,
+                    "minProperties": 1,
+                    "properties": {
+                      "remove": {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array",
+                        "uniqueItems": true
+                      },
+                      "set": {
+                        "additionalProperties": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "remaining": {
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "scope": {
+                              "oneOf": [
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "type": {
+                                      "enum": [
+                                        "global"
+                                      ],
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "type"
+                                  ],
+                                  "type": "object"
+                                },
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "ids": {
+                                      "items": {
+                                        "description": "当前会话中的精确角色名。",
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      "minItems": 1,
+                                      "type": "array",
+                                      "uniqueItems": true
+                                    },
+                                    "type": {
+                                      "enum": [
+                                        "characters"
+                                      ],
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "type",
+                                    "ids"
+                                  ],
+                                  "type": "object"
+                                },
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "ids": {
+                                      "items": {
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      "minItems": 1,
+                                      "type": "array",
+                                      "uniqueItems": true
+                                    },
+                                    "type": {
+                                      "enum": [
+                                        "scenes"
+                                      ],
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "type",
+                                    "ids"
+                                  ],
+                                  "type": "object"
+                                }
+                              ]
+                            }
+                          },
+                          "required": [
+                            "remaining",
+                            "scope"
+                          ],
+                          "type": "object"
+                        },
+                        "type": "object"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "eligibility": {
+                    "additionalProperties": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "can_act": {
+                          "type": "boolean"
+                        },
+                        "reason": {
+                          "type": "string"
+                        },
+                        "until_tick": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "can_act"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "object"
+                  },
+                  "facts": {
+                    "additionalProperties": false,
+                    "minProperties": 1,
+                    "properties": {
+                      "known_clues": {
+                        "additionalProperties": false,
+                        "minProperties": 1,
+                        "properties": {
+                          "add": {
+                            "items": {
+                              "type": "string"
+                            },
+                            "type": "array",
+                            "uniqueItems": true
+                          },
+                          "remove": {
+                            "items": {
+                              "type": "string"
+                            },
+                            "type": "array",
+                            "uniqueItems": true
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "pending": {
+                        "additionalProperties": false,
+                        "minProperties": 1,
+                        "properties": {
+                          "add": {
+                            "items": {
+                              "type": "string"
+                            },
+                            "type": "array",
+                            "uniqueItems": true
+                          },
+                          "remove": {
+                            "items": {
+                              "type": "string"
+                            },
+                            "type": "array",
+                            "uniqueItems": true
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "unrevealed": {
+                        "additionalProperties": false,
+                        "minProperties": 1,
+                        "properties": {
+                          "add": {
+                            "items": {
+                              "type": "string"
+                            },
+                            "type": "array",
+                            "uniqueItems": true
+                          },
+                          "remove": {
+                            "items": {
+                              "type": "string"
+                            },
+                            "type": "array",
+                            "uniqueItems": true
+                          }
+                        },
+                        "type": "object"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "item_changes": {
+                    "items": {
+                      "oneOf": [
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "character": {
+                              "description": "当前会话中的精确角色名。",
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "from_scene": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "item_id": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "label": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "operation": {
+                              "enum": [
+                                "acquire"
+                              ],
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "operation",
+                            "item_id",
+                            "label",
+                            "character",
+                            "from_scene"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "from_character": {
+                              "description": "当前会话中的精确角色名。",
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "item_id": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "operation": {
+                              "enum": [
+                                "transfer"
+                              ],
+                              "type": "string"
+                            },
+                            "to_character": {
+                              "description": "当前会话中的精确角色名。",
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "operation",
+                            "item_id",
+                            "from_character",
+                            "to_character"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "character": {
+                              "description": "当前会话中的精确角色名。",
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "item_id": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "operation": {
+                              "enum": [
+                                "drop"
+                              ],
+                              "type": "string"
+                            },
+                            "to_scene": {
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "operation",
+                            "item_id",
+                            "character",
+                            "to_scene"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "character": {
+                              "description": "当前会话中的精确角色名。",
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "item_id": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "operation": {
+                              "enum": [
+                                "consume"
+                              ],
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "operation",
+                            "item_id",
+                            "character"
+                          ],
+                          "type": "object"
+                        }
+                      ]
+                    },
+                    "minItems": 1,
+                    "type": "array"
+                  },
+                  "outcomes": {
+                    "additionalProperties": {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "type": "object"
+                  },
+                  "position_updates": {
+                    "additionalProperties": {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "type": "object"
+                  },
+                  "rulings": {
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "ability": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "name": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "value": {
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "name"
+                          ],
+                          "type": "object"
+                        },
+                        "basis": {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "character": {
+                          "description": "当前会话中的精确角色名。",
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "result": {
+                          "minLength": 1,
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "character",
+                        "basis",
+                        "result"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  "scenes": {
+                    "additionalProperties": {
+                      "additionalProperties": false,
+                      "minProperties": 1,
+                      "properties": {
+                        "npcs": {
+                          "additionalProperties": false,
+                          "minProperties": 1,
+                          "properties": {
+                            "add": {
+                              "items": {
+                                "type": "string"
+                              },
+                              "type": "array",
+                              "uniqueItems": true
+                            },
+                            "remove": {
+                              "items": {
+                                "type": "string"
+                              },
+                              "type": "array",
+                              "uniqueItems": true
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "phase": {
+                          "enum": [
+                            "chase",
+                            "combat",
+                            "endgame",
+                            "exploration",
+                            "healing",
+                            "sanity"
+                          ],
+                          "type": "string"
+                        },
+                        "rules": {
+                          "additionalProperties": false,
+                          "minProperties": 1,
+                          "properties": {
+                            "add": {
+                              "items": {
+                                "type": "string"
+                              },
+                              "type": "array",
+                              "uniqueItems": true
+                            },
+                            "remove": {
+                              "items": {
+                                "type": "string"
+                              },
+                              "type": "array",
+                              "uniqueItems": true
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "type": "object"
+                  },
+                  "travel_results": {
+                    "items": {
+                      "oneOf": [
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "character": {
+                              "description": "当前会话中的精确角色名。",
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "destination": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "position": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "status": {
+                              "enum": [
+                                "arrived"
+                              ],
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "character",
+                            "status",
+                            "destination",
+                            "position"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "basis": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "character": {
+                              "description": "当前会话中的精确角色名。",
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "position": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "status": {
+                              "enum": [
+                                "blocked"
+                              ],
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "character",
+                            "status",
+                            "position",
+                            "basis"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "character": {
+                              "description": "当前会话中的精确角色名。",
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "destination": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "position": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "status": {
+                              "enum": [
+                                "in_transit"
+                              ],
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "character",
+                            "status",
+                            "destination",
+                            "position"
+                          ],
+                          "type": "object"
+                        }
+                      ]
+                    },
+                    "minItems": 1,
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "outcomes"
+                ],
+                "type": "object"
+              },
+              "target_beat_id": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "operation",
+              "target_beat_id",
+              "resolution"
+            ],
+            "type": "object"
+          }
+        ],
+        "properties": {
+          "actions": {},
+          "checks": {},
+          "events": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "response_required": {
+                  "type": "boolean"
+                },
+                "scope": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "type": {
+                          "enum": [
+                            "global"
+                          ],
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "type"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "ids": {
+                          "items": {
+                            "description": "当前会话中的精确角色名。",
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "minItems": 1,
+                          "type": "array",
+                          "uniqueItems": true
+                        },
+                        "type": {
+                          "enum": [
+                            "characters"
+                          ],
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "ids"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "ids": {
+                          "items": {
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "minItems": 1,
+                          "type": "array",
+                          "uniqueItems": true
+                        },
+                        "type": {
+                          "enum": [
+                            "scenes"
+                          ],
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "ids"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                },
+                "type": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "scope"
+              ],
+              "type": "object"
+            },
+            "minItems": 1,
+            "type": "array"
+          },
+          "operation": {},
+          "resolution": {},
+          "rules_needed": {
+            "items": {
+              "enum": [
+                "skills",
+                "combat",
+                "sanity",
+                "chase",
+                "monsters",
+                "healing",
+                "keeper",
+                "endgame"
+              ],
+              "type": "string"
+            },
+            "minItems": 1,
+            "type": "array",
+            "uniqueItems": true
+          },
+          "target_beat_id": {}
+        },
+        "type": "object"
+      }
+    },
+    {
+      "description": "只处理 save、resume、discard。恢复返回 narrate_resume 后直接叙述，不调用 setup。",
+      "name": "coc_context_session",
+      "parameters": {
+        "additionalProperties": false,
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "close": {
+                "type": "boolean"
+              },
+              "label": {
+                "type": "string"
+              },
+              "operation": {
+                "enum": [
+                  "save"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "operation"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "operation": {
+                "enum": [
+                  "resume"
+                ],
+                "type": "string"
+              },
+              "save_id": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "operation",
+              "save_id"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "confirm": {
+                "enum": [
+                  true
+                ],
+                "type": "boolean"
+              },
+              "operation": {
+                "enum": [
+                  "discard"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "operation",
+              "confirm"
+            ],
+            "type": "object"
+          }
+        ],
+        "properties": {
+          "close": {
+            "type": "boolean"
+          },
+          "confirm": {
+            "enum": [
+              true
+            ],
+            "type": "boolean"
+          },
+          "label": {
+            "type": "string"
+          },
+          "operation": {},
+          "save_id": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    }
+  ]
+}

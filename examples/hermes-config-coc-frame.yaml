@@ -5,8 +5,11 @@ group_sessions_per_user: false
 # Bound tool-loop retries and avoid long hidden reasoning between deterministic
 # context-engine calls. Raise reasoning_effort only if a specific model needs it.
 agent:
-  max_turns: 16
+  max_turns: 30
   reasoning_effort: low
+
+code_execution:
+  max_tool_calls: 30
 
 # Streaming does not change model compute, but makes a slow provider response
 # visible instead of looking like a frozen terminal.
@@ -23,4 +26,4 @@ compression:
 
 # For Claude/OpenRouter/Nous Portal, a longer TTL benefits slower TRPG turns.
 prompt_caching:
-  cache_ttl: "1h"
+  cache_ttl: "5m"

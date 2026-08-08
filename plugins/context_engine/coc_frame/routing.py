@@ -1,4 +1,4 @@
-"""Rule routing for v3: only model-authored phase/rule state selects bundles."""
+"""Rule routing for v4: only model-authored phase/rule state selects bundles."""
 
 from __future__ import annotations
 

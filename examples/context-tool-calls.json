@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "calls": [
+    {"id": "catalog-all", "tool": "coc_context_catalog", "arguments": {"kinds": ["modules", "characters", "saves"]}},
+    {"id": "setup-select", "tool": "coc_context_setup", "arguments": {"operation": "select", "module": "雾港来信", "characters": ["小明", "小红"]}},
+    {"id": "setup-begin-character", "tool": "coc_context_setup", "arguments": {"operation": "begin_character"}},
+    {"id": "setup-update-character", "tool": "coc_context_setup", "arguments": {"operation": "update_character", "patch": {"name": "林雁", "occupation": "记者", "age": 28}}},
+    {"id": "setup-finalize-character", "tool": "coc_context_setup", "arguments": {"operation": "finalize_character", "character": {"name": "林雁", "occupation": "记者", "age": 28, "attributes": {"STR": 50, "CON": 55, "SIZ": 50, "DEX": 65, "APP": 60, "INT": 75, "POW": 60, "EDU": 70}, "luck": 55, "skills": {"侦查": 60, "图书馆使用": 70}, "background": {"信念": "真相应被记录", "重要之人": "报社编辑"}, "equipment": ["相机", "笔记本"], "weapons": []}, "add_to_session": true}},
+    {"id": "setup-start", "tool": "coc_context_setup", "arguments": {"operation": "start", "module": "雾港来信", "characters": ["小明", "小红"]}},
+    {"id": "play-submit", "tool": "coc_context_play", "arguments": {"operation": "submit", "actions": [{"character": "小明", "kind": "act", "intent": "调查港务登记簿"}], "resolution": {"outcomes": {"小明": "确认登记簿缺少一页"}, "facts": {"known_clues": {"add": ["港务登记簿缺少一页"]}}}}},
+    {"id": "play-submit-check", "tool": "coc_context_play", "arguments": {"operation": "submit", "actions": [{"character": "小红", "kind": "act", "intent": "检查抽屉暗处"}], "checks": [{"id": "xiaohong-search-drawer", "kind": "ability", "ability": "侦查", "target": 45, "dice": "1d100", "actors": ["小红"], "trigger": "declared", "purpose": "寻找抽屉内不明显的物件", "stakes": {"success": "发现暗处物件", "failure": "只看见抽屉的明显内容"}}]}},
+    {"id": "play-continue", "tool": "coc_context_play", "arguments": {"operation": "continue", "target_beat_id": "global-1", "actions": [{"character": "小明", "kind": "pass"}]}},
+    {"id": "play-resolve", "tool": "coc_context_play", "arguments": {"operation": "resolve", "target_beat_id": "beat-example", "resolution": {"outcomes": {"小红": "按既有骰点完成检查"}}}},
+    {"id": "play-travel-resolution", "tool": "coc_context_play", "arguments": {"operation": "resolve", "target_beat_id": "beat-travel", "resolution": {"outcomes": {"小明": "抵达旧灯塔外"}, "travel_results": [{"character": "小明", "status": "arrived", "destination": "02-旧灯塔.md", "position": "旧灯塔外入口"}]}}},
+    {"id": "play-item-acquire", "tool": "coc_context_play", "arguments": {"operation": "submit", "actions": [{"character": "小红", "kind": "act", "intent": "拿起蓝蜡铜钥匙"}], "resolution": {"outcomes": {"小红": "取得蓝蜡铜钥匙"}, "item_changes": [{"operation": "acquire", "item_id": "blue-wax-key", "label": "蓝蜡铜钥匙", "character": "小红", "from_scene": "01-码头办公室.md"}]}}},
+    {"id": "session-save", "tool": "coc_context_session", "arguments": {"operation": "save", "label": "灯塔入口", "close": true}},
+    {"id": "session-resume", "tool": "coc_context_session", "arguments": {"operation": "resume", "save_id": "save-20260808-120000"}},
+    {"id": "session-discard", "tool": "coc_context_session", "arguments": {"operation": "discard", "confirm": true}}
+  ]
+}

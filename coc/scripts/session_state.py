@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Retired v1 session-state command.
+"""Read-only v4 session-state status command.
 
-CoC Context Engine v3 owns live state through its four Hermes tools.  This
-module deliberately has no writer for the former ``live.md`` format, so an
-operator cannot accidentally recreate a v1 fallback after upgrading.
+CoC Context Engine v4 owns live state through its four Hermes tools.  This
+module deliberately has no state writer, so an operator cannot accidentally
+recreate a retired fallback after upgrading.
 """
 
 from __future__ import annotations
@@ -17,8 +17,8 @@ from runtime_paths import get_coc_root
 
 
 RETIRED_MESSAGE = (
-    "session_state.py 的 v1 live.md/archive 流程已移除；"
-    "请在 Hermes 中使用 coc_context_session(save|resume|discard)。"
+    "session_state.py 的旧写入/归档流程已移除；"
+    "请在 Hermes 中使用 coc_context_session 的 save、resume 或 discard operation。"
 )
 
 
@@ -27,8 +27,8 @@ def status(root: Path) -> dict:
     if not path.is_file():
         return {"lifecycle": "idle"}
     value = json.loads(path.read_text(encoding="utf-8"))
-    if value.get("schema_version") != 3:
-        return {"lifecycle": "retired-v1-state"}
+    if value.get("schema_version") != 4:
+        return {"lifecycle": "retired-legacy-state"}
     return {
         "lifecycle": "active",
         "module": value.get("module", ""),
@@ -39,7 +39,7 @@ def status(root: Path) -> dict:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="CoC Context Engine v3 状态只读检查")
+    parser = argparse.ArgumentParser(description="CoC Context Engine v4 状态只读检查")
     parser.add_argument("command", choices=["status", "init", "archive", "list"])
     parser.add_argument("module", nargs="?")
     parser.add_argument("--root")
