@@ -14,6 +14,7 @@ from coc_frame.engine import CocFrameEngine
 from coc_frame.model import ContextState
 from coc_frame.state_store import StateStore
 from coc_frame.dialogue import current_turn_contract
+from coc_frame.routing import select_rule_bundles
 
 
 class Fixture(unittest.TestCase):
@@ -73,12 +74,15 @@ class ContextV3Tests(Fixture):
         play = next(x for x in schemas if x["name"] == "coc_context_play")
         self.assertNotIn("beat", play["parameters"]["properties"])
         self.assertNotIn("participants", play["parameters"]["properties"])
+        self.assertIn("rules_needed", play["parameters"]["properties"])
+        self.assertIn("rulings", play["parameters"]["properties"]["resolution"]["properties"])
         self.start()
         rejected = self.call("coc_context_play", {"beat": {"kind": "combat"}})
         self.assertFalse(rejected["ok"])
 
     def test_one_and_many_characters_share_setup_path(self):
-        self.start(("ming",))
+        started = self.call("coc_context_setup", {"module": "demo", "characters": ["ming"], "start": True})
+        self.assertEqual(started["result"]["next_step"], "narrate_opening")
         self.assertEqual(self.store.load_active().characters, ["ming"])
         self.call("coc_context_session", {"operation": "discard", "confirm": True})
         self.start(("ming", "hong"))
@@ -99,27 +103,46 @@ class ContextV3Tests(Fixture):
         self.assertIn("TURN CONTRACT", frame[-1]["content"])
         self.assertNotIn("CURRENT TURN TOOL TRACE", frame[-1]["content"])
 
+    def test_idle_and_setup_contracts_have_one_clear_next_step(self):
+        incoming = {"role": "user", "content": "start demo with ming"}
+        idle = self.engine.select_context([incoming], conversation_messages=[], incoming_message=incoming, budget_tokens=100000)
+        self.assertIn('"mode": "bootstrap"', idle[-1]["content"])
+        result = {"ok": True, "result": {"lifecycle": "active", "next_step": "narrate_opening"}}
+        contract = current_turn_contract([incoming, {"role": "tool", "name": "coc_context_setup", "content": json.dumps(result)}], incoming["content"])
+        self.assertEqual(contract["mode"], "narrate_opening")
+        self.assertIn("Do not call setup or play", contract["instruction"])
+
+    def test_resume_contract_does_not_route_back_to_setup(self):
+        incoming = "resume save-1"
+        result = {"ok": True, "result": {"lifecycle": "active", "next_step": "narrate_resume"}}
+        contract = current_turn_contract([{"role": "user", "content": incoming}, {"role": "tool", "name": "coc_context_session", "content": json.dumps(result)}], incoming)
+        self.assertEqual(contract["mode"], "narrate_resume")
+        self.assertIn("Do not call setup", contract["instruction"])
+
     def test_resolved_tool_result_becomes_a_narrate_only_turn_contract(self):
         incoming = "ming travels"
-        result = {"ok": True, "result": {"status": "resolved", "recent_beat": {"actions": {"ming": {"kind": "travel", "travel": {"to": "b.md"}}}, "outcomes": {"ming": "arrives"}}}}
+        result = {"ok": True, "result": {"status": "resolved", "recent_beat": {"actions": {"ming": {"kind": "travel", "travel": {"to": "b.md"}}}, "checks": {}, "rulings": [], "outcomes": {"ming": "arrives"}, "moves": {"ming": "b.md"}}}}
         messages = [
             {"role": "user", "content": incoming},
             {"role": "tool", "name": "coc_context_play", "content": json.dumps(result)},
         ]
         contract = current_turn_contract(messages, incoming)
         self.assertEqual(contract["mode"], "narrate_committed")
-        self.assertEqual(contract["arrivals"], {"ming": "b.md"})
+        self.assertEqual(contract["moves"], {"ming": "b.md"})
+        self.assertIn("ming", contract["consumed_actions"])
 
     def test_action_only_is_not_silently_resolved_without_structured_result(self):
         self.start()
         result = self.call("coc_context_play", {"actions": [{"character": "ming", "kind": "act", "intent": "search"}]})
-        self.assertEqual(result["result"]["status"], "ready_for_resolution")
+        self.assertEqual(result["result"]["status"], "needs_resolution")
+        self.assertEqual(result["result"]["reason"], "missing_resolution")
         self.assertIn("ming", result["result"]["resolution_hint"]["outcomes"])
 
     def test_independent_action_can_share_the_first_check_call(self):
         self.start(("ming", "hong"))
-        first = self.call("coc_context_play", {"actions": [{"character": "hong", "kind": "act", "intent": "read schedule"}, {"character": "ming", "kind": "act", "intent": "read register"}], "checks": [{"id": "register", "dice": "1d100", "actors": ["ming"], "trigger": "declared", "target": 60}]})
+        first = self.call("coc_context_play", {"actions": [{"character": "hong", "kind": "act", "intent": "read schedule"}, {"character": "ming", "kind": "act", "intent": "read register"}], "checks": [{"id": "register", "ability": "Library Use", "dice": "1d100", "actors": ["ming"], "trigger": "declared", "target": 60}]})
         self.assertEqual(first["result"]["status"], "needs_resolution")
+        self.assertEqual(first["result"]["reason"], "checks")
         self.assertEqual(set(first["result"]["resolution_hint"]["outcomes"]), {"ming", "hong"})
         done = self.call("coc_context_play", {"target_beat_id": first["result"]["beat_id"], "resolution": {"outcomes": {"ming": "finds a name", "hong": "finds an old shift"}}})
         self.assertEqual(done["result"]["status"], "resolved")
@@ -148,7 +171,7 @@ class ContextV3Tests(Fixture):
     def test_local_nodes_can_run_in_parallel_but_overlap_is_rejected(self):
         self.state(locations={"ming": "a.md", "hong": "b.md", "arthur": "b.md"})
         one = self.call("coc_context_play", {"events": [{"type": "noise", "scope": {"type": "characters", "ids": ["ming"]}, "response_required": True}], "actions": [{"character": "ming", "kind": "pass"}]})
-        self.assertEqual(one["result"]["status"], "ready_for_resolution")
+        self.assertEqual(one["result"]["status"], "needs_resolution")
         two = self.call("coc_context_play", {"events": [{"type": "gas", "scope": {"type": "scenes", "ids": ["b.md"]}, "response_required": True}], "actions": [{"character": "hong", "kind": "act", "intent": "hold breath"}]})
         self.assertEqual(two["result"]["waiting_for"], ["arthur"])
         overlap = self.call("coc_context_play", {"events": [{"type": "second-noise", "scope": {"type": "characters", "ids": ["ming"]}, "response_required": True}]})
@@ -156,7 +179,7 @@ class ContextV3Tests(Fixture):
 
     def test_global_clock_merges_pending_local_nodes_without_reroll(self):
         self.state(locations={"ming": "a.md", "hong": "b.md"})
-        local = self.call("coc_context_play", {"events": [{"type": "door", "scope": {"type": "characters", "ids": ["ming"]}, "response_required": True}], "checks": [{"id": "lock", "dice": "1d100", "actors": ["ming"], "trigger": "declared", "target": 60}], "actions": [{"character": "ming", "kind": "act", "intent": "pick lock"}]})
+        local = self.call("coc_context_play", {"events": [{"type": "door", "scope": {"type": "characters", "ids": ["ming"]}, "response_required": True}], "checks": [{"id": "lock", "ability": "Locksmith", "dice": "1d100", "actors": ["ming"], "trigger": "declared", "target": 60}], "actions": [{"character": "ming", "kind": "act", "intent": "pick lock"}]})
         roll = local["result"]["checks"]["lock"]
         state = self.store.load_active(); state.scenes["b.md"]["phase"] = "combat"; self.store.save(state)
         global_ = self.call("coc_context_play", {"actions": [{"character": "hong", "kind": "pass"}]})
@@ -166,9 +189,9 @@ class ContextV3Tests(Fixture):
 
     def test_check_is_not_rerolled_and_bad_resolution_rolls_back(self):
         self.start()
-        first = self.call("coc_context_play", {"checks": [{"id": "lock", "dice": "1d100", "actors": ["ming"], "trigger": "declared", "target": 60}], "actions": [{"character": "ming", "kind": "act", "intent": "pick"}]})
+        first = self.call("coc_context_play", {"checks": [{"id": "lock", "ability": "Locksmith", "dice": "1d100", "actors": ["ming"], "trigger": "declared", "target": 60}], "actions": [{"character": "ming", "kind": "act", "intent": "pick"}]})
         roll = first["result"]["checks"]["lock"]
-        again = self.call("coc_context_play", {"target_beat_id": first["result"]["beat_id"], "checks": [{"id": "lock", "dice": "1d100", "actors": ["ming"], "trigger": "declared", "target": 60}]})
+        again = self.call("coc_context_play", {"target_beat_id": first["result"]["beat_id"], "checks": [{"id": "lock", "ability": "Locksmith", "dice": "1d100", "actors": ["ming"], "trigger": "declared", "target": 60}]})
         self.assertEqual(again["result"]["checks"]["lock"], roll)
         before = self.store.load_active().to_dict()
         bad = self.call("coc_context_play", {"target_beat_id": first["result"]["beat_id"], "resolution": {"outcomes": {"hong": "impossible"}}})
@@ -179,9 +202,61 @@ class ContextV3Tests(Fixture):
         self.state(locations={"ming": "a.md", "hong": "b.md"}, phases={"b.md": "combat"})
         first = self.call("coc_context_play", {"actions": [{"character": "ming", "kind": "travel", "intent": "run to b", "travel": {"to": "b.md", "required_progress": 2}}, {"character": "hong", "kind": "pass"}], "resolution": {"outcomes": {"ming": "runs", "hong": "waits"}}})
         self.assertEqual(first["result"]["state"]["transits"]["ming"]["progress"], 1)
-        second = self.call("coc_context_play", {"actions": [{"character": "ming", "kind": "travel", "intent": "keep running", "travel": {"to": "b.md"}}, {"character": "hong", "kind": "pass"}], "resolution": {"outcomes": {"ming": "arrives", "hong": "waits"}}})
+        second = self.call("coc_context_play", {"actions": [{"character": "ming", "kind": "travel", "intent": "keep running", "travel": {"to": "b.md"}}, {"character": "hong", "kind": "pass"}], "resolution": {"outcomes": {"ming": "arrives", "hong": "waits"}, "moves": {"ming": "b.md"}, "character_states": {"ming": {"position": "entrance"}}}})
         self.assertEqual(second["result"]["state"]["locations"]["ming"], "b.md")
         self.assertNotIn("ming", second["result"]["state"]["transits"])
+
+    def test_locked_current_scene_is_model_ruling_without_move_or_pass(self):
+        state = self.start()
+        state.character_states["ming"] = {"hp": 10, "inventory": [], "position": "locked room"}; self.store.save(state)
+        result = self.call("coc_context_play", {"actions": [{"character": "ming", "kind": "act", "intent": "try to leave"}], "resolution": {"outcomes": {"ming": "the locked door stops him"}, "rulings": [{"character": "ming", "basis": "door locked; no key", "result": "remains in the room"}], "character_states": {"ming": {"position": "inside the locked room"}}}})
+        self.assertEqual(result["result"]["status"], "resolved")
+        state = self.store.load_active()
+        self.assertEqual(state.locations["ming"], "a.md")
+        self.assertEqual(state.character_states["ming"]["hp"], 10)
+        self.assertEqual(state.character_states["ming"]["position"], "inside the locked room")
+        beat = state.recent_beats[-1]
+        self.assertEqual(beat["actions"]["ming"]["kind"], "act")
+        self.assertEqual(beat["rulings"][0]["result"], "remains in the room")
+
+    def test_unloaded_destination_uses_two_stage_model_adjudication(self):
+        self.start()
+        first = self.call("coc_context_play", {"actions": [{"character": "ming", "kind": "travel", "intent": "go to b", "travel": {"to": "b.md"}}], "resolution": {"outcomes": {"ming": "premature"}, "moves": {"ming": "b.md"}}})
+        self.assertEqual(first["result"]["status"], "needs_resolution")
+        self.assertEqual(first["result"]["reason"], "context")
+        self.assertEqual(self.store.load_active().locations["ming"], "a.md")
+        incoming = {"role": "user", "content": "ming goes to b"}
+        frame = self.engine.select_context([incoming], conversation_messages=[], incoming_message=incoming, budget_tokens=100000)
+        self.assertIn("b.md", frame[1]["content"])
+        done = self.call("coc_context_play", {"target_beat_id": first["result"]["beat_id"], "resolution": {"outcomes": {"ming": "reaches the locked entrance"}, "moves": {"ming": "b.md"}, "character_states": {"ming": {"position": "outside the locked entrance"}}, "rulings": [{"character": "ming", "basis": "entrance locked; no key", "result": "cannot enter"}]}})
+        state = self.store.load_active()
+        self.assertEqual(done["result"]["status"], "resolved")
+        self.assertEqual(state.locations["ming"], "b.md")
+        self.assertEqual(state.character_states["ming"]["position"], "outside the locked entrance")
+
+    def test_loaded_destination_can_resolve_travel_in_one_call(self):
+        self.state(locations={"ming": "a.md", "hong": "b.md"})
+        result = self.call("coc_context_play", {"actions": [{"character": "ming", "kind": "travel", "intent": "join hong", "travel": {"to": "b.md"}}], "resolution": {"outcomes": {"ming": "joins hong"}, "moves": {"ming": "b.md"}, "character_states": {"ming": {"position": "beside hong"}}}})
+        self.assertEqual(result["result"]["status"], "resolved")
+        self.assertEqual(self.store.load_active().locations["ming"], "b.md")
+
+    def test_rules_are_model_requested_not_keyword_matched(self):
+        state = self.start()
+        self.assertEqual(select_rule_bundles(state, []), [])
+        incoming = {"role": "user", "content": "理智 治疗 战斗"}
+        frame = self.engine.select_context([incoming], conversation_messages=[], incoming_message=incoming, budget_tokens=100000)
+        self.assertNotIn("05-理智与疯狂.md", frame[1]["content"])
+        first = self.call("coc_context_play", {"actions": [{"character": "ming", "kind": "act", "intent": "face horror"}], "rules_needed": ["sanity"]})
+        self.assertEqual(first["result"]["reason"], "context")
+        frame = self.engine.select_context([incoming], conversation_messages=[], incoming_message=incoming, budget_tokens=100000)
+        self.assertIn("05-理智与疯狂.md", frame[1]["content"])
+
+    def test_targeted_check_requires_and_preserves_ability(self):
+        self.start()
+        missing = self.call("coc_context_play", {"actions": [{"character": "ming", "kind": "act", "intent": "look"}], "checks": [{"id": "spot", "dice": "1d100", "actors": ["ming"], "target": 45}]})
+        self.assertFalse(missing["ok"])
+        result = self.call("coc_context_play", {"actions": [{"character": "ming", "kind": "act", "intent": "look"}], "checks": [{"id": "spot", "ability": "Spot Hidden", "dice": "1d100", "actors": ["ming"], "target": 45}]})
+        self.assertEqual(result["result"]["checks"]["spot"]["ability"], "Spot Hidden")
 
     def test_save_resume_keeps_multiple_pending_beats_and_schema_is_v3(self):
         self.state(locations={"ming": "a.md", "hong": "b.md"})
@@ -191,6 +266,15 @@ class ContextV3Tests(Fixture):
         resumed = self.call("coc_context_session", {"operation": "resume", "save_id": saved["id"]})["result"]["state"]
         self.assertEqual(resumed["schema_version"], 3)
         self.assertEqual(len(resumed["pending_beats"]), 2)
+
+    def test_save_resume_keeps_pending_destination_and_requested_rules(self):
+        self.start()
+        first = self.call("coc_context_play", {"actions": [{"character": "ming", "kind": "travel", "intent": "go", "travel": {"to": "b.md"}}], "rules_needed": ["sanity"]})
+        saved = self.call("coc_context_session", {"operation": "save", "label": "pending travel", "close": True})["result"]
+        resumed = self.call("coc_context_session", {"operation": "resume", "save_id": saved["id"]})["result"]["state"]
+        beat = resumed["pending_beats"][first["result"]["beat_id"]]
+        self.assertEqual(beat["declarations"]["ming"]["travel"]["to"], "b.md")
+        self.assertEqual(beat["rules_needed"], ["sanity"])
 
     def test_v2_is_rejected_without_migration_and_registers(self):
         self.store.state_path.parent.mkdir(parents=True, exist_ok=True)

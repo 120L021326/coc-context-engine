@@ -1,10 +1,8 @@
-"""Rule routing for v3: phase and explicit scene rules decide the stable route."""
+"""Rule routing for v3: only model-authored phase/rule state selects bundles."""
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
-from typing import Any
 
 from .model import ContextState, phase
 
@@ -23,24 +21,18 @@ RULE_FILES = {
 }
 RULE_ORDER = tuple(RULE_FILES)
 PHASE_RULES = {"exploration": (), "combat": ("combat",), "sanity": ("sanity",), "chase": ("chase",), "healing": ("healing",), "endgame": ("endgame",)}
-KEYWORDS = {
-    "sanity": re.compile(r"\bSAN\b|理智|疯狂|恐惧", re.I),
-    "healing": re.compile(r"急救|医学|治疗|包扎|重伤", re.I),
-}
-
-
 def rule_path(repository_root: Path, bundle: str) -> Path:
     if bundle not in RULE_FILES:
         raise ValueError(f"未知规则包: {bundle}")
     return repository_root / RULE_FILES[bundle]
 
 
-def select_rule_bundles(state: ContextState, incoming_text: str = "") -> list[str]:
+def select_rule_bundles(state: ContextState, requested: list[str] | None = None) -> list[str]:
     selected: set[str] = set()
     for scene in state.scenes.values():
         selected.update(PHASE_RULES.get(phase(scene.get("phase", "exploration")), ()))
         selected.update(scene.get("rules", []))
-    selected.update(name for name, pattern in KEYWORDS.items() if pattern.search(incoming_text or ""))
+    selected.update(requested or [])
     selected.discard("core-check")
     unknown = selected.difference(RULE_FILES)
     if unknown: raise ValueError("未知规则包: " + ", ".join(sorted(unknown)))

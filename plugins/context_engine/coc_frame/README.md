@@ -1,14 +1,14 @@
 # CoC Context Engine v3
 
-`coc_frame 2.0.0` 每次请求都重新组装稳定的 canonical、route 和 volatile 三段上下文。规则、总览、角色卡和仍被角色占用的完整场景不会被对话压缩；只有已提交的旧对话会被摘要。
+`coc_frame 3.0.0` 每轮重建 canonical、route、volatile 三段上下文，只压缩已提交的旧对话。
 
 公开工具只有四个：
 
-- `coc_context_catalog(kinds)`：列出无剧透模组、角色与存档。
-- `coc_context_setup(...)`：任意顺序选择模组和角色；资料齐全后 `start=true` 开局。
-- `coc_context_play(...)`：提交 actions、checks、events 与 resolution；引擎决定同步范围。
-- `coc_context_session(...)`：保存、恢复或丢弃状态。
+- `coc_context_catalog`：列出无剧透模组、角色和存档。
+- `coc_context_setup`：准备并开始新游戏。
+- `coc_context_play`：提交动作、检定、显式规则请求和模型裁定。
+- `coc_context_session`：保存、恢复或丢弃。
 
-`play` 不接受 `beat` 或 `participants`。战斗、追逐或倒计时自动启用全局 tick，所有能行动 PC 每 tick 声明 `act`、`pass` 或 `travel`。非计时中，普通动作立即结算；共同检定以 `checks.actors` 推导，事件以 `scope` 推导，互不重叠的局部节点可以并存。
+引擎只负责结构校验、骰点、同步、时间线和原子状态；剧情结果由模型通过 resolution 提交。规则不按玩家文字匹配，旅行不使用固定出口或线索门禁。
 
-运行状态是 `schema_version: 3` 的 `coc/saves/context_state.json`，包括 `timeline`、`eligibility`、`transits`、多个 `pending_beats` 和最近八个 `recent_beats`。旧 v1/v2 状态不会迁移。`live.md` 不会被读取或写入。
+未加载目的地的 travel 会先保存 pending beat，使下一次 route 加载目标 guide；模型随后提交 moves、position、rulings 和 outcomes。状态保持 schema v3，保存/恢复包含未完成旅行与检定。

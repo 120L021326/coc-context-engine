@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from .model import ContextState, PreparationState, phase, unique
+from .routing import RULE_FILES, select_rule_bundles
 
 
 def _write(path: Path, value: Any) -> None:
@@ -44,6 +45,16 @@ def _list(value: Any, label: str) -> list[str]:
     if not isinstance(value, list):
         raise ValueError(f"{label} must be an array")
     return unique([str(item) for item in value])
+
+
+def _deep_merge(current: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
+    result = deepcopy(current)
+    for key, value in patch.items():
+        if isinstance(value, dict) and isinstance(result.get(key), dict):
+            result[key] = _deep_merge(result[key], value)
+        else:
+            result[key] = deepcopy(value)
+    return result
 
 
 def _roll(expr: Any, target: Any = None, difficulty: str = "normal", bonus: Any = 0, penalty: Any = 0) -> dict[str, Any]:
@@ -168,6 +179,7 @@ class StateStore:
                     result["saves"].append({"id": manifest["id"], "label": manifest["label"], "module": state.module, "characters": state.characters, "saved_at": manifest["saved_at"]})
                 except Exception:
                     pass
+        result["next_step"] = "use_setup_for_a_new_game_or_session_resume_for_a_save"
         return result
 
     def setup(self, **values: Any) -> dict[str, Any]:
@@ -187,7 +199,7 @@ class StateStore:
         preparation.dialogue = {"session_id": values.get("dialogue_session_id", ""), "floor_turn": values.get("dialogue_turn", 0), "committed_turn": values.get("dialogue_turn", 0)}
         if not values.get("start"):
             self._save_preparation(preparation)
-            return {"lifecycle": "preparing", "missing": preparation.missing, "preparation": preparation.to_dict()}
+            return {"lifecycle": "preparing", "next_step": "complete_setup", "missing": preparation.missing, "preparation": preparation.to_dict()}
         if preparation.missing:
             raise ValueError("cannot start; missing " + ", ".join(preparation.missing))
         entry = self.load_manifest(preparation.module)["entry_scene"]
@@ -202,7 +214,7 @@ class StateStore:
         state = ContextState(module=preparation.module, characters=preparation.characters, locations={name: entry for name in preparation.characters}, scenes={entry: {"phase": "exploration", "npcs": [], "summary": "", "rules": []}}, character_states=character_states, dialogue=preparation.dialogue)
         self.save(state)
         self.preparation_path.unlink(missing_ok=True)
-        return {"lifecycle": "active", "state": state.to_dict()}
+        return {"lifecycle": "active", "next_step": "narrate_opening", "state": state.to_dict()}
 
     def _actions(self, state: ContextState, rows: Any) -> dict[str, dict[str, Any]]:
         result: dict[str, dict[str, Any]] = {}
@@ -225,6 +237,8 @@ class StateStore:
                     raise ValueError("travel requires travel.to")
                 destination = _name(travel["to"], "travel destination")
                 self.resolve_scene(state.module, destination)
+                travel = deepcopy(travel)
+                travel["to"] = destination
             result[character] = {"kind": kind, "intent": intent, "spoken": str(row.get("spoken", "")).strip(), "travel": travel}
         return result
 
@@ -244,7 +258,7 @@ class StateStore:
             raise ValueError("event scope has unloaded scene")
         return {name for name in state.eligible() if state.locations[name] in ids}, set(ids)
 
-    def _make(self, state: ContextState, actions: dict[str, Any], checks: Any, events: Any) -> dict[str, Any] | None:
+    def _make(self, state: ContextState, actions: dict[str, Any], checks: Any, events: Any, rules_needed: list[str]) -> dict[str, Any] | None:
         global_mode = state.timed()
         people, scenes = (set(state.eligible()), set(state.scenes)) if global_mode else (set(), set())
         causes: list[dict[str, Any]] = []
@@ -279,7 +293,7 @@ class StateStore:
             return None
         prefix = "global" if global_mode else "beat"
         suffix = str(state.timeline["tick"] + 1) if global_mode else datetime.now().strftime("%Y%m%d%H%M%S%f")
-        return {"id": f"{prefix}-{suffix}", "mode": "global" if global_mode else "scoped", "participants": sorted(people), "scenes": sorted(scenes), "declarations": {}, "checks": {}, "causes": causes}
+        return {"id": f"{prefix}-{suffix}", "mode": "global" if global_mode else "scoped", "participants": sorted(people), "scenes": sorted(scenes), "declarations": {}, "checks": {}, "causes": causes, "rules_needed": rules_needed}
 
     @staticmethod
     def _conflicts(state: ContextState, beat: dict[str, Any]) -> None:
@@ -293,11 +307,37 @@ class StateStore:
     def _checks(self, rows: Any, old: dict[str, Any]) -> dict[str, Any]:
         result = dict(old)
         for row in rows or []:
+            if not isinstance(row, dict):
+                raise ValueError("check must be an object")
             ident = _name(row.get("id"), "check ID")
             if ident not in result:
+                ability = str(row.get("ability", "")).strip()
+                if row.get("target") is not None and not ability:
+                    raise ValueError("a targeted check requires ability")
                 roll = _roll(row.get("dice", ""), row.get("target"), row.get("difficulty", "normal"), row.get("bonus", 0), row.get("penalty", 0))
-                roll.update(hidden=bool(row.get("hidden", False)), actors=_list(row.get("actors"), "checks.actors"), trigger=str(row.get("trigger", "declared")))
+                roll.update(ability=ability, hidden=bool(row.get("hidden", False)), actors=_list(row.get("actors"), "checks.actors"), trigger=str(row.get("trigger", "declared")))
                 result[ident] = roll
+        return result
+
+    def _rulings(self, state: ContextState, value: Any, allowed: set[str]) -> list[dict[str, Any]]:
+        if value is None:
+            return []
+        if not isinstance(value, list):
+            raise ValueError("resolution.rulings must be an array")
+        result: list[dict[str, Any]] = []
+        for row in value:
+            if not isinstance(row, dict):
+                raise ValueError("ruling must be an object")
+            character = _name(row.get("character"), "ruling character")
+            if character not in state.characters or character not in allowed:
+                raise ValueError("ruling character does not belong to this resolution")
+            basis, outcome = str(row.get("basis", "")).strip(), str(row.get("result", "")).strip()
+            if not basis or not outcome:
+                raise ValueError("ruling requires basis and result")
+            ability = row.get("ability")
+            if ability is not None and (not isinstance(ability, dict) or not str(ability.get("name", "")).strip()):
+                raise ValueError("ruling ability must contain a name")
+            result.append({"character": character, "basis": basis, "ability": deepcopy(ability), "result": outcome})
         return result
 
     def _resolve(self, state: ContextState, beat: dict[str, Any], resolution: Any, turn: int) -> ContextState:
@@ -308,6 +348,9 @@ class StateStore:
         allowed_outcomes = set(beat["participants"]) | set(beat["declarations"])
         if not isinstance(outcomes, dict) or not set(outcomes) <= allowed_outcomes:
             raise ValueError("outcomes do not belong to this node or its submitted independent actions")
+        if not set(beat["declarations"]) <= set(outcomes):
+            raise ValueError("resolution needs an outcome for every submitted action")
+        rulings = self._rulings(next_state, resolution.get("rulings"), allowed_outcomes)
         for key in ("known_clues", "unrevealed", "pending"):
             changes = (resolution.get("facts") or {}).get(key, {})
             if changes:
@@ -315,20 +358,36 @@ class StateStore:
                 current.update(_list(changes.get("add"), key))
                 current.difference_update(_list(changes.get("remove"), key))
                 next_state.facts[key] = sorted(current)
-        if resolution.get("character_states"):
-            next_state.character_states.update(resolution["character_states"])
+        character_states = resolution.get("character_states") or {}
+        if not isinstance(character_states, dict):
+            raise ValueError("character_states must be an object")
+        for character, update in character_states.items():
+            if character not in next_state.characters or character not in allowed_outcomes or not isinstance(update, dict):
+                raise ValueError("character state update is invalid")
+            current = next_state.character_states.get(character, {})
+            if not isinstance(current, dict):
+                current = {}
+            next_state.character_states[character] = _deep_merge(current, update)
         for character, value in (resolution.get("eligibility") or {}).items():
             if character not in next_state.characters or not isinstance(value, dict):
                 raise ValueError("eligibility update is invalid")
             next_state.eligibility[character] = {"can_act": bool(value.get("can_act", True)), "reason": str(value.get("reason", "")), "until_tick": value.get("until_tick")}
+        travel_destinations = {str(action.get("travel", {}).get("to", "")) for action in beat["declarations"].values() if action.get("kind") == "travel"}
         for scene, update in (resolution.get("scenes") or {}).items():
-            if scene not in next_state.scenes or not isinstance(update, dict):
+            if scene not in set(next_state.scenes) | travel_destinations or not isinstance(update, dict):
                 raise ValueError("scene update is invalid")
+            self.resolve_scene(next_state.module, scene)
+            next_state.scenes.setdefault(scene, {"phase": "exploration", "npcs": [], "summary": "", "rules": []})
             if "phase" in update:
                 next_state.scenes[scene]["phase"] = phase(update["phase"])
             for key in ("summary", "npcs", "rules"):
                 if key in update:
-                    next_state.scenes[scene][key] = str(update[key]) if key == "summary" else _list(update[key], key)
+                    value = str(update[key]) if key == "summary" else _list(update[key], key)
+                    if key == "rules":
+                        unknown = set(value).difference(RULE_FILES)
+                        if unknown:
+                            raise ValueError("unknown scene rule bundle: " + ", ".join(sorted(unknown)))
+                    next_state.scenes[scene][key] = value
         countdowns = resolution.get("countdowns") or {}
         if not isinstance(countdowns, dict):
             raise ValueError("countdowns must be an object")
@@ -339,28 +398,28 @@ class StateStore:
                 raise ValueError("countdown needs positive remaining")
             self._scope(next_state, value.get("scope"))
             next_state.timeline["countdowns"][_name(ident, "countdown ID")] = {"remaining": int(value["remaining"]), "scope": deepcopy(value["scope"])}
+        moves = resolution.get("moves") or {}
+        if not isinstance(moves, dict):
+            raise ValueError("moves must be a character-to-scene object")
+        for character, destination in moves.items():
+            if character not in next_state.characters or character not in allowed_outcomes:
+                raise ValueError("move has unknown character")
+            self.resolve_scene(next_state.module, destination)
         for character, action in beat["declarations"].items():
             if action["kind"] != "travel":
                 continue
             previous = next_state.transits.get(character, {})
             destination = str(action["travel"].get("to") or previous.get("to") or "")
             required = int(action["travel"].get("required_progress") or previous.get("required") or 1)
-            progress = int(previous.get("progress", 0)) + (1 if beat["mode"] == "global" else int((resolution.get("travel_progress") or {}).get(character, required)))
+            advance = 1 if beat["mode"] == "global" else int((resolution.get("travel_progress") or {}).get(character, 0))
+            progress = min(required, int(previous.get("progress", 0)) + max(0, advance))
             if not destination or required < 1:
                 raise ValueError("travel is invalid")
-            if progress >= required:
-                next_state.locations[character] = destination
+            if moves.get(character) == destination:
                 next_state.transits.pop(character, None)
-                next_state.scenes.setdefault(destination, {"phase": "exploration", "npcs": [], "summary": "", "rules": []})
-            else:
+            elif progress > 0 or previous:
                 next_state.transits[character] = {"from": next_state.locations[character], "to": destination, "progress": progress, "required": required}
-        moves = resolution.get("moves") or {}
-        if not isinstance(moves, dict):
-            raise ValueError("moves must be a character-to-scene object")
         for character, destination in moves.items():
-            if character not in next_state.characters:
-                raise ValueError("move has unknown character")
-            self.resolve_scene(next_state.module, destination)
             next_state.locations[character] = destination
             next_state.transits.pop(character, None)
             next_state.scenes.setdefault(destination, {"phase": "exploration", "npcs": [], "summary": "", "rules": []})
@@ -371,7 +430,7 @@ class StateStore:
                 if value["remaining"] <= 0:
                     del next_state.timeline["countdowns"][ident]
         next_state.pending_beats.pop(beat["id"], None)
-        next_state.recent_beats = (next_state.recent_beats + [{"id": beat["id"], "mode": beat["mode"], "actions": beat["declarations"], "checks": beat["checks"], "outcomes": outcomes}])[-8:]
+        next_state.recent_beats = (next_state.recent_beats + [{"id": beat["id"], "mode": beat["mode"], "actions": beat["declarations"], "checks": beat["checks"], "rulings": rulings, "outcomes": outcomes, "moves": deepcopy(moves), "character_states": deepcopy(character_states)}])[-8:]
         next_state.dialogue["committed_turn"] = max(next_state.dialogue["committed_turn"], turn)
         occupied = set(next_state.locations.values()) | {transit["to"] for transit in next_state.transits.values()}
         for scene in list(next_state.scenes):
@@ -381,11 +440,16 @@ class StateStore:
                 del next_state.scenes[scene]
         return next_state.normalized()
 
-    def play(self, target_beat_id: str | None = None, actions: Any = None, checks: Any = None, events: Any = None, resolution: Any = None, dialogue_turn: int = 0) -> dict[str, Any]:
+    def play(self, target_beat_id: str | None = None, actions: Any = None, checks: Any = None, events: Any = None, rules_needed: Any = None, resolution: Any = None, dialogue_turn: int = 0) -> dict[str, Any]:
         with self._lock:
             state = self.require_active()
             state.recover_eligibility()
             actions_map = self._actions(state, actions)
+            requested_rules = _list(rules_needed, "rules_needed")
+            unknown_rules = set(requested_rules).difference(RULE_FILES)
+            if unknown_rules:
+                raise ValueError("unknown rule bundle: " + ", ".join(sorted(unknown_rules)))
+            requested_rules = [rule for rule in requested_rules if rule != "core-check"]
             global_beat = next((beat for beat in state.pending_beats.values() if beat.get("mode") == "global"), None)
             created = False
             if global_beat:
@@ -395,18 +459,21 @@ class StateStore:
                 if not beat:
                     raise ValueError("target_beat_id does not exist")
             else:
-                beat = self._make(state, actions_map, checks, events)
+                beat = self._make(state, actions_map, checks, events, requested_rules)
                 created = beat is not None
                 if beat and beat["mode"] == "global":
                     for pending in state.pending_beats.values():
                         beat["participants"] = sorted(set(beat["participants"]) | set(pending["participants"]))
                         beat["declarations"].update(pending["declarations"])
                         beat["checks"].update(pending["checks"])
+                        beat["rules_needed"] = unique(beat.get("rules_needed", []) + pending.get("rules_needed", []))
                     state.pending_beats = {}
                 elif beat:
                     self._conflicts(state, beat)
             if not beat:
-                beat = {"id": f"free-{datetime.now():%f}", "mode": "free", "participants": list(actions_map), "scenes": [], "declarations": {}, "checks": {}, "causes": []}
+                beat = {"id": f"free-{datetime.now():%f}", "mode": "free", "participants": list(actions_map), "scenes": [], "declarations": {}, "checks": {}, "causes": [], "rules_needed": requested_rules}
+            else:
+                beat["rules_needed"] = unique(beat.get("rules_needed", []) + requested_rules)
             for character, action in actions_map.items():
                 if beat["mode"] != "free" and character not in beat["participants"]:
                     # A first request may atomically include a separate, ordinary
@@ -421,14 +488,22 @@ class StateStore:
                 state.pending_beats[beat["id"]] = beat
                 self.save(state)
                 return {"status": "waiting_for", "beat_id": beat["id"], "waiting_for": missing}
+            destinations = unique([action["travel"]["to"] for action in beat["declarations"].values() if action["kind"] == "travel" and action["travel"]["to"] not in state.scenes])
+            loaded_rules = set(select_rule_bundles(state))
+            context_rules = sorted(set(beat.get("rules_needed", [])).difference(loaded_rules))
+            if (destinations or context_rules) and not beat.get("context_ready"):
+                beat["context_ready"] = True
+                state.pending_beats[beat["id"]] = beat
+                self.save(state)
+                return {"status": "needs_resolution", "reason": "context", "beat_id": beat["id"], "destinations": destinations, "rules_loaded": context_rules, "checks": beat["checks"], "resolution_hint": {"outcomes": {character: "result of the declared action" for character in beat["declarations"]}, "moves": {"character": "destination only when the model judges location actually changed"}, "character_states": {"character": {"position": "precise free-text position"}}, "rulings": [{"character": "name", "basis": "scene/state/ability basis", "result": "model adjudication"}]}}
             if beat["checks"] and resolution is None:
                 state.pending_beats[beat["id"]] = beat
                 self.save(state)
-                return {"status": "needs_resolution", "beat_id": beat["id"], "checks": beat["checks"], "resolution_hint": {"outcomes": {character: "structured outcome for every submitted action" for character in beat["declarations"]}}}
+                return {"status": "needs_resolution", "reason": "checks", "beat_id": beat["id"], "checks": beat["checks"], "resolution_hint": {"outcomes": {character: "result of the declared action" for character in beat["declarations"]}}}
             if resolution is None:
                 state.pending_beats[beat["id"]] = beat
                 self.save(state)
-                return {"status": "ready_for_resolution", "beat_id": beat["id"], "resolution_hint": {"outcomes": {character: "structured outcome for every submitted action" for character in beat["declarations"]}, "facts": {"known_clues": {"add": ["only facts actually revealed to players"]}}}}
+                return {"status": "needs_resolution", "reason": "missing_resolution", "beat_id": beat["id"], "resolution_hint": {"outcomes": {character: "result of the declared action" for character in beat["declarations"]}, "facts": {"known_clues": {"add": ["only facts actually revealed to players"]}}}}
             state = self._resolve(state, beat, resolution or {"outcomes": {}}, dialogue_turn)
             self.save(state)
             return {"status": "resolved", "state": state.to_dict(), "recent_beat": state.recent_beats[-1]}
@@ -464,12 +539,12 @@ class StateStore:
                 state = ContextState.from_dict(json.loads(path.read_text(encoding="utf-8")))
                 state.dialogue = {"session_id": dialogue_session_id, "floor_turn": dialogue_turn, "committed_turn": dialogue_turn}
                 self.save(state)
-                return {"lifecycle": "active", "state": state.to_dict()}
+                return {"lifecycle": "active", "next_step": "narrate_resume", "state": state.to_dict()}
             if operation == "discard":
                 if not confirm:
                     raise ValueError("discard requires confirm=true")
                 active, preparation = self.state_path.exists(), self.preparation_path.exists()
                 self.state_path.unlink(missing_ok=True)
                 self.preparation_path.unlink(missing_ok=True)
-                return {"lifecycle": "idle", "discarded_active": active, "discarded_preparation": preparation}
+                return {"lifecycle": "idle", "next_step": "idle", "discarded_active": active, "discarded_preparation": preparation}
             raise ValueError("operation must be save, resume, or discard")

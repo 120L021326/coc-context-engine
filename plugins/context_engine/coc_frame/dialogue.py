@@ -189,7 +189,7 @@ def current_turn_tool_trace(
     return normalized_excerpt(trace, max_chars) if trace else ""
 
 
-def current_turn_contract(request_messages: list[dict[str, Any]] | None, incoming_text: str) -> dict[str, Any]:
+def current_turn_contract(request_messages: list[dict[str, Any]] | None, incoming_text: str, *, lifecycle: str = "active", missing: list[str] | None = None) -> dict[str, Any]:
     """Return the single allowed next step, rather than asking the model to parse a raw trace."""
     messages = request_messages or []
     boundary = -1
@@ -198,6 +198,7 @@ def current_turn_contract(request_messages: list[dict[str, Any]] | None, incomin
             boundary = index
     tail = messages[boundary + 1 :] if boundary >= 0 else []
     tool_result: dict[str, Any] | None = None
+    tool_name = ""
     for message in reversed(tail):
         if message.get("role") != "tool":
             continue
@@ -207,19 +208,41 @@ def current_turn_contract(request_messages: list[dict[str, Any]] | None, incomin
             continue
         if isinstance(value, dict):
             tool_result = value
+            tool_name = str(message.get("name") or "")
             break
     if not tool_result:
-        return {"mode": "decide_and_commit", "instruction": "Read the loaded guide once. For deterministic actions make one coc_context_play with actions+resolution; for checks make one roll call."}
+        if lifecycle == "idle":
+            return {"mode": "bootstrap", "instruction": "If the player named a module and characters, call coc_context_setup directly; use catalog only when choices are unknown, or session resume for a named save."}
+        if lifecycle == "preparing":
+            return {"mode": "complete_setup", "instruction": "Use coc_context_setup only. Supply known choices, ask only for missing choices, and set start=true only when the player explicitly begins.", "missing": missing or []}
+        return {"mode": "decide_and_commit", "instruction": "Use the loaded guide and state to adjudicate. Ordinary deterministic actions use one coc_context_play with actions+resolution. New destination travel or requested rules use a context-loading first call."}
     if not tool_result.get("ok"):
-        return {"mode": "repair_tool_call", "instruction": "Correct only the reported context-tool error, then call coc_context_play once.", "error": tool_result.get("error", "unknown tool error")}
+        return {"mode": "repair_tool_call", "instruction": "Correct only the structural tool error while preserving every player intent. Never replace an action with pass. If repair would change intent, explain the issue and ask the player instead of calling another tool.", "error": tool_result.get("error", "unknown tool error")}
     result = tool_result.get("result") or {}
+    if tool_name == "coc_context_catalog":
+        return {"mode": "use_catalog_result", "instruction": "Answer the availability question, or call coc_context_setup/session only when the player's choice is already clear. Do not scan files."}
+    if tool_name == "coc_context_setup":
+        if result.get("next_step") == "narrate_opening":
+            return {"mode": "narrate_opening", "instruction": "The game is active. Narrate the player-readable opening from the loaded entry guide and ask what the characters do. Do not call setup or play."}
+        return {"mode": "complete_setup", "instruction": "Use setup only for the listed missing information; do not call catalog for choices already supplied.", "missing": result.get("missing", [])}
+    if tool_name == "coc_context_session":
+        if result.get("next_step") == "narrate_resume":
+            return {"mode": "narrate_resume", "instruction": "The save is active. Briefly restore the current situation from loaded state and ask for actions. Do not call setup."}
+        return {"mode": result.get("next_step", "session_complete"), "instruction": "Report the completed session operation without advancing the story."}
     status = result.get("status")
     if status == "waiting_for":
         return {"mode": "collect_actions", "instruction": "Ask only the listed characters for an action or explicit pass. Do not narrate resolution or call other tools.", "waiting_for": result.get("waiting_for", [])}
-    if status in {"needs_resolution", "ready_for_resolution"}:
-        return {"mode": "commit_resolution", "instruction": "Make exactly one coc_context_play with target_beat_id and the supplied resolution_hint. Do not inspect files or call other tools.", "beat_id": result.get("beat_id"), "resolution_hint": result.get("resolution_hint", {})}
+    if status == "needs_resolution":
+        reason = result.get("reason", "missing_resolution")
+        instruction = "Make exactly one coc_context_play with target_beat_id and the supplied resolution_hint."
+        if reason == "context":
+            instruction += " The requested destination guides/rules are now loaded: adjudicate from them, then submit moves, position patches, rulings, and outcomes."
+        elif reason == "checks":
+            instruction += " Use the saved check results; do not reroll."
+        else:
+            instruction += " Supply the missing structured resolution without rereading files."
+        return {"mode": "commit_resolution", "reason": reason, "instruction": instruction, "beat_id": result.get("beat_id"), "destinations": result.get("destinations", []), "rules_loaded": result.get("rules_loaded", []), "checks": result.get("checks", {}), "resolution_hint": result.get("resolution_hint", {})}
     if status == "resolved":
         beat = result.get("recent_beat") or {}
-        arrivals = {character: action.get("travel", {}).get("to") for character, action in (beat.get("actions") or {}).items() if action.get("kind") == "travel"}
-        return {"mode": "narrate_committed", "instruction": "Narrate only the already committed outcomes. Do not call coc_context_play again. For an arrival, use the newly loaded destination scene guide; do not invent or pre-resolve its next action.", "outcomes": beat.get("outcomes", {}), "arrivals": arrivals}
+        return {"mode": "narrate_committed", "instruction": "The listed player actions are consumed. Do not call tools. Show a short 【检定】 line for meaningful checks and a short 【裁定】 line for rulings, then narrate only the committed outcomes.", "consumed_actions": beat.get("actions", {}), "checks": beat.get("checks", {}), "rulings": beat.get("rulings", []), "outcomes": beat.get("outcomes", {}), "moves": beat.get("moves", {}), "positions": beat.get("character_states", {})}
     return {"mode": "continue", "instruction": "Follow the latest coc_context_play result without reading files or parsing prior tool calls."}
