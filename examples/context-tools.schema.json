@@ -800,6 +800,7 @@
                           "type": "integer"
                         },
                         "purpose": {
+                          "description": "只写一个明确的不确定问题，并且只使用一个技能领域；不得把多个独立线索或其他能力的判断合并进同一次检定。",
                           "minLength": 1,
                           "type": "string"
                         },
@@ -885,6 +886,7 @@
                           "type": "string"
                         },
                         "purpose": {
+                          "description": "只写一个明确的不确定问题，并且只使用一个技能领域；不得把多个独立线索或其他能力的判断合并进同一次检定。",
                           "minLength": 1,
                           "type": "string"
                         },
@@ -1209,6 +1211,7 @@
                           "type": "integer"
                         },
                         "purpose": {
+                          "description": "只写一个明确的不确定问题，并且只使用一个技能领域；不得把多个独立线索或其他能力的判断合并进同一次检定。",
                           "minLength": 1,
                           "type": "string"
                         },
@@ -1294,6 +1297,7 @@
                           "type": "string"
                         },
                         "purpose": {
+                          "description": "只写一个明确的不确定问题，并且只使用一个技能领域；不得把多个独立线索或其他能力的判断合并进同一次检定。",
                           "minLength": 1,
                           "type": "string"
                         },
@@ -1358,6 +1362,7 @@
                       "oneOf": [
                         {
                           "additionalProperties": false,
+                          "description": "仅记录真正影响行动可能性的非骰裁定。普通确定性行动、仅仅没有掷骰、或重复检定结果都不得使用。",
                           "properties": {
                             "ability": {
                               "additionalProperties": false,
@@ -1428,12 +1433,12 @@
                               "type": "string"
                             },
                             "scene_id": {
-                              "description": "arrived 时必须等于 action.travel.to。",
+                              "description": "arrived 时等于 action.travel.to；repositioned 时必须等于角色当前锚定场景。",
                               "minLength": 1,
                               "type": "string"
                             },
                             "status": {
-                              "description": "互斥结果 arrived、blocked 或 traveling。",
+                              "description": "互斥结果 arrived、blocked、traveling 或 repositioned。",
                               "enum": [
                                 "arrived"
                               ],
@@ -1475,7 +1480,7 @@
                               "type": "string"
                             },
                             "status": {
-                              "description": "互斥结果 arrived、blocked 或 traveling。",
+                              "description": "互斥结果 arrived、blocked、traveling 或 repositioned。",
                               "enum": [
                                 "blocked"
                               ],
@@ -1517,7 +1522,7 @@
                               "type": "string"
                             },
                             "status": {
-                              "description": "互斥结果 arrived、blocked 或 traveling。",
+                              "description": "互斥结果 arrived、blocked、traveling 或 repositioned。",
                               "enum": [
                                 "traveling"
                               ],
@@ -1529,6 +1534,48 @@
                             "character",
                             "status",
                             "destination_scene_id",
+                            "position_note"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "character": {
+                              "description": "当前会话中的精确角色名。",
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "kind": {
+                              "description": "固定为 whereabouts_change。",
+                              "enum": [
+                                "whereabouts_change"
+                              ],
+                              "type": "string"
+                            },
+                            "position_note": {
+                              "description": "结算后的精确叙事位置。",
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "scene_id": {
+                              "description": "arrived 时等于 action.travel.to；repositioned 时必须等于角色当前锚定场景。",
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "status": {
+                              "description": "互斥结果 arrived、blocked、traveling 或 repositioned。",
+                              "enum": [
+                                "repositioned"
+                              ],
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "character",
+                            "status",
+                            "scene_id",
                             "position_note"
                           ],
                           "type": "object"
@@ -2408,6 +2455,7 @@
                   "oneOf": [
                     {
                       "additionalProperties": false,
+                      "description": "仅记录真正影响行动可能性的非骰裁定。普通确定性行动、仅仅没有掷骰、或重复检定结果都不得使用。",
                       "properties": {
                         "ability": {
                           "additionalProperties": false,
@@ -2478,12 +2526,12 @@
                           "type": "string"
                         },
                         "scene_id": {
-                          "description": "arrived 时必须等于 action.travel.to。",
+                          "description": "arrived 时等于 action.travel.to；repositioned 时必须等于角色当前锚定场景。",
                           "minLength": 1,
                           "type": "string"
                         },
                         "status": {
-                          "description": "互斥结果 arrived、blocked 或 traveling。",
+                          "description": "互斥结果 arrived、blocked、traveling 或 repositioned。",
                           "enum": [
                             "arrived"
                           ],
@@ -2525,7 +2573,7 @@
                           "type": "string"
                         },
                         "status": {
-                          "description": "互斥结果 arrived、blocked 或 traveling。",
+                          "description": "互斥结果 arrived、blocked、traveling 或 repositioned。",
                           "enum": [
                             "blocked"
                           ],
@@ -2567,7 +2615,7 @@
                           "type": "string"
                         },
                         "status": {
-                          "description": "互斥结果 arrived、blocked 或 traveling。",
+                          "description": "互斥结果 arrived、blocked、traveling 或 repositioned。",
                           "enum": [
                             "traveling"
                           ],
@@ -2579,6 +2627,48 @@
                         "character",
                         "status",
                         "destination_scene_id",
+                        "position_note"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "character": {
+                          "description": "当前会话中的精确角色名。",
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "kind": {
+                          "description": "固定为 whereabouts_change。",
+                          "enum": [
+                            "whereabouts_change"
+                          ],
+                          "type": "string"
+                        },
+                        "position_note": {
+                          "description": "结算后的精确叙事位置。",
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "scene_id": {
+                          "description": "arrived 时等于 action.travel.to；repositioned 时必须等于角色当前锚定场景。",
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "status": {
+                          "description": "互斥结果 arrived、blocked、traveling 或 repositioned。",
+                          "enum": [
+                            "repositioned"
+                          ],
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "character",
+                        "status",
+                        "scene_id",
                         "position_note"
                       ],
                       "type": "object"

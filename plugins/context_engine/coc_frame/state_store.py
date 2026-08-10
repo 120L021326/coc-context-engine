@@ -665,7 +665,7 @@ class StateStore:
             if action["kind"] == "travel": allowed_scenes.add(action["travel"]["to"])
         next_version = state.state_version + 1 if form_state_version is None else form_state_version
         base = {
-            "form_id": f"form-{gate_id.removeprefix('gate-')}", "state_version": next_version,
+            "form_id": f"form-{gate_id.removeprefix('gate-')}", "form_contract_version": 2, "state_version": next_version,
             "required_outcomes_for": sorted(actions),
             "required_whereabouts_for": sorted(name for name, action in actions.items() if action["kind"] == "travel"),
             "allowed_characters": sorted(set(actions) | {name for check in gate["checks_by_id"].values() for name in check.get("actors", [])}),
@@ -681,6 +681,19 @@ class StateStore:
             "creatable_reference_types": ["npc", "item", "fact", "thread"],
             "applicable_stake_by_check": self._applicable_stake_by_check(gate),
         }
+        locked_outcomes: dict[str, str] = {}
+        for character in sorted(actions):
+            parts = []
+            for check_id, check in sorted(gate["checks_by_id"].items()):
+                if check.get("kind") != "ability" or character not in check.get("actors", []):
+                    continue
+                applicable = base["applicable_stake_by_check"].get(check_id) or {}
+                text = str(applicable.get("text", "")).strip()
+                if text:
+                    parts.append(text)
+            if parts:
+                locked_outcomes[character] = "；".join(parts)
+        base["locked_action_outcomes"] = locked_outcomes
         required_effect_slots = []
         for character in base["required_whereabouts_for"]:
             destination = actions[character]["travel"]["to"]
@@ -692,14 +705,23 @@ class StateStore:
                 variants.append({"meaning": "计时旅行尚未达到 required_ticks", "template": {"kind": "whereabouts_change", "character": character, "status": "traveling", "destination_scene_id": destination, "position_note": "<填写途中的精确位置>"}})
             required_effect_slots.append({"slot_id": f"whereabouts:{character}", "kind": "whereabouts_change", "character": character, "choose_exactly_one": variants})
         base["answer_template"] = {
-            "action_outcomes": {name: "<填写该角色本次行动的确定结果>" for name in sorted(actions)},
+            "action_outcomes": {name: locked_outcomes.get(name, "<填写该角色本次行动的确定结果>") for name in sorted(actions)},
             "effects": [],
         }
         base["required_effect_slots"] = required_effect_slots
         base["field_help"] = {kind: deepcopy(EFFECT_CONTRACTS[kind]) for kind in base["allowed_effect_kinds"]}
-        base["instruction"] = "复制 next_call.arguments；按 applicable_stake_by_check 约束 action_outcomes，不得在骰后扩大成功收益或失败代价。替换 action_outcomes 占位内容。每个 required_effect_slots 必须从 choose_exactly_one 复制一个完整 template 到 answers.effects 并替换占位内容；其他效果只使用 allowed_effect_kinds。"
+        base["instruction"] = "复制 next_call.arguments。locked_action_outcomes 已由引擎根据冻结骰点填好，必须逐字保留且禁止重新计算；只替换其余 action_outcomes 占位内容。每个 required_effect_slots 必须从 choose_exactly_one 复制一个完整 template 到 answers.effects 并替换占位内容；其他效果只使用 allowed_effect_kinds。普通确定性行动或已有检定结果不得重复写 keeper_ruling。"
         base["form_hash"] = self._form_digest(base)
         return base
+
+    def _current_form(self, state: ContextState, gate_id: str, gate: dict[str, Any]) -> dict[str, Any] | None:
+        """Return the deterministic current form without mutating or rerolling a v5.0.1 gate."""
+        form = gate.get("resolution_form")
+        if not form:
+            return None
+        if int(form.get("form_contract_version", 1)) >= 2:
+            return form
+        return self._form(state, gate_id, gate, form_state_version=state.state_version)
 
     @staticmethod
     def _form_digest(form: dict[str, Any]) -> str:
@@ -715,12 +737,19 @@ class StateStore:
 
     def pending_next_call(self, gate_id: str) -> dict[str, Any] | None:
         state = self.require_active(); gate = state.world.pending_action_gates.get(str(gate_id))
-        return self._next_for_gate(str(gate_id), gate) if gate else None
+        if not gate:
+            return None
+        current = deepcopy(gate); current_form = self._current_form(state, str(gate_id), current)
+        if current_form is not None:
+            current["resolution_form"] = current_form
+        return self._next_for_gate(str(gate_id), current)
 
     def resolution_next_call(self, form_id: str) -> dict[str, Any] | None:
         state = self.require_active()
         for gate_id, gate in state.world.pending_action_gates.items():
-            if (gate.get("resolution_form") or {}).get("form_id") == form_id: return self._next_for_gate(gate_id, gate)
+            if (gate.get("resolution_form") or {}).get("form_id") == form_id:
+                current = deepcopy(gate); current["resolution_form"] = self._current_form(state, gate_id, current)
+                return self._next_for_gate(gate_id, current)
         return None
 
     @staticmethod
@@ -732,10 +761,12 @@ class StateStore:
         outcomes = answers.get("action_outcomes")
         if not isinstance(outcomes, dict) or set(outcomes) != set(form["required_outcomes_for"]): raise ValueError("action_outcomes must cover exactly required_outcomes_for")
         if any(not str(value).strip() for value in outcomes.values()): raise ValueError("every action outcome must be non-empty")
+        for character, locked in form.get("locked_action_outcomes", {}).items():
+            if outcomes.get(character) != locked: raise ValueError(f"action_outcomes.{character} is locked by the frozen check; copy it exactly from next_call.arguments")
         effects = answers.get("effects", [])
         if not isinstance(effects, list): raise ValueError("answers.effects must be an array")
         allowed_characters, allowed_scenes = set(form["allowed_characters"]), set(form["allowed_scene_ids"])
-        travel_effects: list[str] = []
+        travel_effects: list[str] = []; reposition_effects: list[str] = []
         allowed_refs = {kind: set(values) for kind, values in form.get("allowed_reference_ids", {}).items()}
         for effect in effects:
             if effect.get("operation", "upsert") != "remove":
@@ -759,9 +790,13 @@ class StateStore:
                 for reference in effect.get(key) or []: validate_reference(reference)
             for key in ("from_ref", "to_ref"):
                 if key in effect: validate_reference(effect[key])
-            if effect["kind"] == "whereabouts_change": travel_effects.append(str(character))
+            if effect["kind"] == "whereabouts_change":
+                if effect.get("status") == "repositioned": reposition_effects.append(str(character))
+                else: travel_effects.append(str(character))
         required_travel = set(form["required_whereabouts_for"])
-        if set(travel_effects) != required_travel or len(travel_effects) != len(required_travel): raise ValueError("every travel action requires exactly one whereabouts_change and no non-travel action may use it")
+        if set(travel_effects) != required_travel or len(travel_effects) != len(required_travel): raise ValueError("every travel action requires exactly one arrived/blocked/traveling whereabouts_change")
+        if len(reposition_effects) != len(set(reposition_effects)): raise ValueError("a character may have at most one repositioned whereabouts_change")
+        if set(reposition_effects).intersection(required_travel): raise ValueError("a travel action cannot also use repositioned")
         return {str(key): str(value) for key, value in outcomes.items()}, deepcopy(effects)
 
     @staticmethod
@@ -780,8 +815,15 @@ class StateStore:
                     if not str(effect.get(key, "")).strip(): raise ValueError(f"keeper_ruling requires {key}")
             elif kind == "whereabouts_change":
                 character = effect["character"]; action = gate["actions_by_character"].get(character)
-                if not action or action["kind"] != "travel": raise ValueError("whereabouts_change requires that character's travel action")
-                target = action["travel"]["to"]; status = effect.get("status"); before = world.character_whereabouts[character]
+                status = effect.get("status"); before = world.character_whereabouts[character]
+                if status == "repositioned":
+                    if not action or action["kind"] != "act": raise ValueError("repositioned whereabouts_change requires that character's act action")
+                    if before.get("status") != "at_scene": raise ValueError("repositioned requires a character currently anchored at a scene")
+                    if effect.get("scene_id") != before.get("scene_id"): raise ValueError("repositioned scene_id must equal the character's current scene_id")
+                    world.character_whereabouts[character] = {**before, "position_note": str(effect.get("position_note", "")).strip()}
+                    continue
+                if not action or action["kind"] != "travel": raise ValueError("arrived/blocked/traveling whereabouts_change requires that character's travel action")
+                target = action["travel"]["to"]
                 if status == "arrived":
                     if effect.get("scene_id") != target: raise ValueError("arrived scene_id must equal travel.to")
                     required = int(action["travel"].get("required_ticks") or before.get("required_ticks") or 1)
@@ -804,7 +846,7 @@ class StateStore:
                     progress = int(current.get("progress_ticks", 0)) + (1 if gate["clock_scope"] == "global" else required - int(current.get("progress_ticks", 0)) - 1)
                     if progress >= required: raise ValueError("travel has reached required_ticks and must resolve as arrived or blocked")
                     world.character_whereabouts[character] = {"status": "traveling", "origin_scene_id": origin, "destination_scene_id": target, "progress_ticks": progress, "required_ticks": required, "position_note": str(effect.get("position_note", "")).strip()}
-                else: raise ValueError("whereabouts_change.status must be arrived, blocked, or traveling")
+                else: raise ValueError("whereabouts_change.status must be arrived, blocked, traveling, or repositioned")
             elif kind == "world_fact_change":
                 record = {"statement": str(effect.get("statement", "")), "subject_refs": deepcopy(effect.get("subject_refs") or []), "visibility": effect.get("visibility", "keeper_only"), "source_event_id": effect.get("source_event_id", "pending")}
                 if effect.get("operation", "upsert") == "upsert" and (not record["statement"] or record["visibility"] not in {"keeper_only", "shared"}): raise ValueError("world_fact_change requires statement and valid visibility")
@@ -907,7 +949,7 @@ class StateStore:
             "actions": deepcopy(gate["actions_by_character"]), "checks": visible_checks, "action_outcomes": outcomes,
             "applicable_stake_by_check": self._applicable_stake_by_check(gate),
             "keeper_rulings": rulings, "committed_effects": deepcopy(effects), "required_display_lines": required_lines,
-            "instruction": "仅叙述本 packet 和已加载 guide 的可见事实。PC 始终使用精确角色名，不使用第二人称代词。",
+            "instruction": "仅叙述本 packet 与叙事安全 route 的玩家可读内容。不得补充未提交线索。PC 始终使用精确角色名，不使用你、你们、两位等代称。",
         }
 
     def play(self, operation: str, gate_id: str | None = None, form_id: str | None = None, state_version: int | None = None, form_hash: str | None = None, actions: Any = None, checks: Any = None, events: Any = None, rules_needed: Any = None, answers: Any = None, dialogue_turn: int = 0) -> dict[str, Any]:
@@ -918,7 +960,9 @@ class StateStore:
             if operation == "resolve":
                 matched = next(((ident, gate) for ident, gate in world.pending_action_gates.items() if (gate.get("resolution_form") or {}).get("form_id") == form_id), None)
                 if not matched: raise ValueError("form_id does not exist")
-                gate_id, gate = matched; form = gate["resolution_form"]
+                gate_id, stored_gate = matched; gate = deepcopy(stored_gate); form = self._current_form(state, gate_id, gate)
+                if form is None: raise ValueError("resolution form is not ready")
+                gate["resolution_form"] = form
                 if int(state_version or -1) != state.state_version or int(state_version or -1) != int(form["state_version"]): raise ValueError("resolution form is stale; use the returned repair template")
                 if str(form_hash or "") != str(form["form_hash"]): raise ValueError("resolution form hash does not match; copy form_hash from next_call.arguments")
                 outcomes, effects = self._validate_form_answers(world, gate, form, answers)

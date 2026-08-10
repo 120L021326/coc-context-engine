@@ -59,6 +59,23 @@ class FrameAssembler:
         text = path.read_text(encoding="utf-8-sig").replace("\r\n", "\n").strip()
         return label, f"\n===== SOURCE: {label} =====\n{text}\n"
 
+    def _read_player_scene(self, path: Path) -> tuple[str, str]:
+        """Read only the structurally declared player-readable scene section."""
+        source = self._read(path)
+        assert source is not None
+        label, _ = source
+        lines = path.read_text(encoding="utf-8-sig").replace("\r\n", "\n").splitlines()
+        start = next((index for index, line in enumerate(lines) if line.strip() == "## 场景描述（玩家可读）"), None)
+        if start is None:
+            raise ContextAssemblyError(f"叙事安全模式要求场景包含标准段落 ## 场景描述（玩家可读）: {path}")
+        end = next((index for index in range(start + 1, len(lines)) if lines[index].startswith("## ")), len(lines))
+        body = "\n".join(lines[start:end]).strip()
+        if not body or not any(line.strip() for line in lines[start + 1:end]):
+            raise ContextAssemblyError(f"场景的玩家可读段落为空: {path}")
+        title = next((line.strip() for line in lines[:start] if line.startswith("# ")), "")
+        visible = (title + "\n\n" if title else "") + body
+        return label, f"\n===== PLAYER-READABLE SOURCE: {label} =====\n{visible}\n"
+
     @staticmethod
     def _message(tier: str, body: str, signature: str = "") -> str:
         marker = f'<coc-context-frame tier="{tier}"' + (f' signature="{signature}"' if signature else "") + ">"
@@ -71,12 +88,14 @@ class FrameAssembler:
             if source: labels.append(source[0]); blocks.append(source[1])
         return labels, blocks
 
-    def _canonical(self, state: ContextState) -> tuple[str, list[str]]:
+    def _canonical(self, state: ContextState, *, narration_safe: bool = False) -> tuple[str, list[str]]:
         world = state.world
         labels, blocks = self._base_sources()
-        paths = [rule_path(self.repository_root, "core-check"), self.store.guide_dir(world.module_id) / "00-总览.md"]
+        paths = [rule_path(self.repository_root, "core-check")]
+        if not narration_safe:
+            paths.append(self.store.guide_dir(world.module_id) / "00-总览.md")
         appendix = self.store.guide_dir(world.module_id) / "附录-角色与怪物.md"
-        if appendix.is_file(): paths.append(appendix)
+        if not narration_safe and appendix.is_file(): paths.append(appendix)
         for name in world.characters:
             core = self.store.character_core_path(name)
             if core.is_file(): paths.append(core)
@@ -87,32 +106,60 @@ class FrameAssembler:
         header = "\nAuthority sources are complete and never dialogue-compressed. State is read-only; change it only through the current resolution form.\n===== V5 STATE FIELD DICTIONARY =====\n" + dictionary + "\n"
         return header + "".join(blocks), labels
 
-    def _route(self, state: ContextState) -> tuple[str, list[str]]:
+    def _route(self, state: ContextState, *, narration_safe: bool = False) -> tuple[str, list[str]]:
         world = state.world; destination_by_gate: dict[str, list[str]] = {}; requested_rules: list[str] = []
         scene_ids = {scene_id for scene_id, row in world.scene_records.items() if row.get("status") == "active"}
         for gate_id, gate in world.pending_action_gates.items():
             destinations = unique([str(action.get("travel", {}).get("to", "")) for action in gate.get("actions_by_character", {}).values() if action.get("kind") == "travel"])
             if destinations: destination_by_gate[gate_id] = destinations; scene_ids.update(destinations)
             requested_rules.extend(gate.get("rule_bundle_ids", []))
-        paths = [self.store.resolve_scene(world.module_id, scene_id) for scene_id in sorted(scene_ids, key=str.casefold)]
-        for bundle in select_rule_bundles(state, unique(requested_rules)): paths.append(rule_path(self.repository_root, bundle))
+        scene_paths = [self.store.resolve_scene(world.module_id, scene_id) for scene_id in sorted(scene_ids, key=str.casefold)]
+        paths = list(scene_paths)
+        if not narration_safe:
+            for bundle in select_rule_bundles(state, unique(requested_rules)): paths.append(rule_path(self.repository_root, bundle))
         labels: list[str] = []; blocks: list[str] = []; seen: set[Path] = set()
         for path in paths:
             resolved = path.resolve()
             if resolved in seen: continue
-            seen.add(resolved); source = self._read(path)
+            seen.add(resolved); source = self._read_player_scene(path) if narration_safe and path in scene_paths else self._read(path)
             if source: labels.append(source[0]); blocks.append(source[1])
         groups: dict[str, Any] = {}
         for scene_id in sorted(scene_ids):
             groups[scene_id] = {
                 "characters": [name for name, where in world.character_whereabouts.items() if (where.get("scene_id") if where["status"] == "at_scene" else where.get("origin_scene_id")) == scene_id],
                 "traveling_to": [name for name, where in world.character_whereabouts.items() if where["status"] == "traveling" and where["destination_scene_id"] == scene_id],
-                "scene_record": world.scene_records.get(scene_id, {}),
+                "scene_record": ({key: value for key, value in world.scene_records.get(scene_id, {}).items() if key in {"status", "phase"}} if narration_safe else world.scene_records.get(scene_id, {})),
             }
         route = "\n===== ACTIVE SCENE GROUPS =====\n" + json.dumps(groups, ensure_ascii=False, indent=2, sort_keys=True)
         route += "\n===== PENDING DESTINATION GUIDES =====\n" + json.dumps(destination_by_gate, ensure_ascii=False, indent=2, sort_keys=True)
-        route += "\nA destination guide supplies facts for Keeper adjudication; it never proves arrival or entry. Keep scene knowledge separated.\n" + "".join(blocks)
+        if narration_safe:
+            route += "\nNarration-safe route: only player-readable scene prose is present. Add no guide detail absent from the committed narration packet.\n" + "".join(blocks)
+        else:
+            route += "\nA destination guide supplies facts for Keeper adjudication; it never proves arrival or entry. Keep scene knowledge separated.\n" + "".join(blocks)
         return route, labels
+
+    @staticmethod
+    def _narration_state(state: ContextState) -> dict[str, Any]:
+        """Expose only player-safe current state during final prose generation."""
+        world = state.world
+        return {
+            "schema_version": state.schema_version,
+            "state_version": state.state_version,
+            "lifecycle_state": state.lifecycle_state,
+            "world": {
+                "module_id": world.module_id,
+                "characters": deepcopy(world.characters),
+                "character_whereabouts": deepcopy(world.character_whereabouts),
+                "scene_records": {scene_id: {key: deepcopy(value) for key, value in record.items() if key in {"status", "phase"}} for scene_id, record in world.scene_records.items()},
+                "world_facts": {ident: deepcopy(record) for ident, record in world.world_facts.items() if record.get("visibility") == "shared"},
+                "character_beliefs": deepcopy(world.character_beliefs),
+                "item_placements": deepcopy(world.item_placements),
+                "character_mechanics": deepcopy(world.character_mechanics),
+                "action_eligibility": deepcopy(world.action_eligibility),
+                "global_clock": deepcopy(world.global_clock),
+            },
+            "event_cursor": state.event_cursor,
+        }
 
     def _preparing(self, setup: SetupState) -> tuple[str, str, list[str]]:
         labels, blocks = self._base_sources()
@@ -162,9 +209,13 @@ class FrameAssembler:
 
     def assemble(self, request_messages: list[dict[str, Any]], *, conversation_messages: list[dict[str, Any]] | None = None, incoming_message: dict[str, Any] | None = None, budget_tokens: int = 0) -> AssembledContext:
         incoming = self._incoming(request_messages, incoming_message); state = self.store.load_state(); missing: list[str] = []
+        contract_messages = conversation_messages if conversation_messages is not None else request_messages
+        preliminary_missing = state.setup.missing if state.lifecycle_state == "preparing" and state.setup else []
+        contract = current_turn_contract(contract_messages, incoming, lifecycle=state.lifecycle_state, missing=preliminary_missing)
+        narration_safe = contract.get("mode") in {"narrate_opening", "narrate_resume", "narrate_committed"}
         if state.lifecycle_state == "active":
-            canonical, canonical_labels = self._canonical(state); route, route_labels = self._route(state); labels = canonical_labels + route_labels
-            cursor = state.world.dialogue_cursor; volatile_state: Any = state.to_dict(); relevant_events = self._relevant_events(state)
+            canonical, canonical_labels = self._canonical(state, narration_safe=narration_safe); route, route_labels = self._route(state, narration_safe=narration_safe); labels = canonical_labels + route_labels
+            cursor = state.world.dialogue_cursor; volatile_state: Any = self._narration_state(state) if narration_safe else state.to_dict(); relevant_events = [] if narration_safe else self._relevant_events(state)
         elif state.lifecycle_state == "preparing":
             canonical, route, labels = self._preparing(state.setup); cursor = state.setup.dialogue_cursor; volatile_state = state.to_dict(); relevant_events = []; missing = state.setup.missing
         else:
@@ -176,8 +227,6 @@ class FrameAssembler:
         if budget_limited and fixed_cost > usable: raise ContextBudgetError(f"权威上下文需要约 {fixed_cost} tokens，预算仅 {usable}")
         remaining = max(0, usable - fixed_cost) if budget_limited else self.dialogue_summary_chars + self.dialogue_recent_chars
         window = build_dialogue_window(conversation_messages, incoming_text=incoming, dialogue_floor_turn=cursor["floor_turn"], last_committed_turn=cursor["committed_turn"], recent_messages=self.recent_messages, summary_chars=min(self.dialogue_summary_chars, remaining // 3), recent_chars=min(self.dialogue_recent_chars, remaining))
-        contract_messages = conversation_messages if conversation_messages is not None else request_messages
-        contract = current_turn_contract(contract_messages, incoming, lifecycle=state.lifecycle_state, missing=missing)
         volatile = "\n===== TURN CONTRACT =====\n" + json.dumps(contract, ensure_ascii=False, sort_keys=True)
         volatile += "\n===== COMPLETE CURRENT STATE (READ ONLY) =====\n" + json.dumps(volatile_state, ensure_ascii=False, indent=2, sort_keys=True)
         volatile += "\n===== RELEVANT COMMITTED EVENTS =====\n" + json.dumps(relevant_events, ensure_ascii=False, indent=2, sort_keys=True)

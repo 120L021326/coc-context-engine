@@ -53,7 +53,8 @@ def action() -> dict[str, Any]:
 
 
 def check() -> dict[str, Any]:
-    common = {"id": TEXT, "dice": {"type": "string", "pattern": "^[0-9]*[dD][0-9]+([+-][0-9]+)?$"}, "actors": {"type": "array", "minItems": 1, "uniqueItems": True, "items": CHARACTER}, "trigger": {"type": "string", "enum": ["declared", "automatic"]}, "purpose": TEXT, "hidden": {"type": "boolean"}}
+    purpose = {**TEXT, "description": "只写一个明确的不确定问题，并且只使用一个技能领域；不得把多个独立线索或其他能力的判断合并进同一次检定。"}
+    common = {"id": TEXT, "dice": {"type": "string", "pattern": "^[0-9]*[dD][0-9]+([+-][0-9]+)?$"}, "actors": {"type": "array", "minItems": 1, "uniqueItems": True, "items": CHARACTER}, "trigger": {"type": "string", "enum": ["declared", "automatic"]}, "purpose": purpose, "hidden": {"type": "boolean"}}
     stakes = obj({
         "success": {**TEXT, "description": "达到声明难度时允许的结果边界；大成功、极限、困难和普通成功均不得超出此边界。"},
         "failure": {**TEXT, "description": "未达到声明难度时允许的普通失败边界；不得在掷骰后扩大代价。"},
@@ -72,10 +73,11 @@ def effect() -> dict[str, Any]:
     operation = {"type": "string", "enum": ["upsert", "remove"]}
     holder = obj({"type": {"type": "string", "enum": ["character", "scene"]}, "id": TEXT}, ["type", "id"])
     branches = [
-        obj({"kind": literal("keeper_ruling"), "character": CHARACTER, "basis": TEXT, "result": TEXT, "ability": obj({"name": TEXT, "value": {"type": "integer"}}, ["name"])}, ["kind", "character", "basis", "result"]),
+        obj({"kind": literal("keeper_ruling"), "character": CHARACTER, "basis": TEXT, "result": TEXT, "ability": obj({"name": TEXT, "value": {"type": "integer"}}, ["name"])}, ["kind", "character", "basis", "result"], description="仅记录真正影响行动可能性的非骰裁定。普通确定性行动、仅仅没有掷骰、或重复检定结果都不得使用。"),
         obj({"kind": literal("whereabouts_change"), "character": CHARACTER, "status": literal("arrived"), "scene_id": TEXT, "position_note": TEXT}, ["kind", "character", "status", "scene_id", "position_note"]),
         obj({"kind": literal("whereabouts_change"), "character": CHARACTER, "status": literal("blocked"), "position_note": TEXT, "basis": TEXT}, ["kind", "character", "status", "position_note", "basis"]),
         obj({"kind": literal("whereabouts_change"), "character": CHARACTER, "status": literal("traveling"), "destination_scene_id": TEXT, "position_note": TEXT}, ["kind", "character", "status", "destination_scene_id", "position_note"]),
+        obj({"kind": literal("whereabouts_change"), "character": CHARACTER, "status": literal("repositioned"), "scene_id": TEXT, "position_note": TEXT}, ["kind", "character", "status", "scene_id", "position_note"]),
         obj({"kind": literal("world_fact_change"), "operation": operation, "fact_id": TEXT, "statement": TEXT, "subject_refs": {"type": "array", "items": reference()}, "visibility": {"type": "string", "enum": ["keeper_only", "shared"]}}, ["kind", "operation", "fact_id"], allOf=[{"if": {"properties": {"operation": {"const": "upsert"}}}, "then": {"required": ["statement", "visibility"]}}]),
         obj({"kind": literal("character_belief_change"), "operation": operation, "character": CHARACTER, "belief_id": TEXT, "statement": TEXT, "stance": {"type": "string", "enum": ["believes", "suspects", "rejects"]}}, ["kind", "operation", "character", "belief_id"], allOf=[{"if": {"properties": {"operation": {"const": "upsert"}}}, "then": {"required": ["statement", "stance"]}}]),
         obj({"kind": literal("relationship_change"), "operation": operation, "relationship_id": TEXT, "from_ref": reference(), "to_ref": reference(), "relationship_kind": TEXT, "description": TEXT}, ["kind", "operation", "relationship_id"], allOf=[{"if": {"properties": {"operation": {"const": "upsert"}}}, "then": {"required": ["from_ref", "to_ref", "relationship_kind", "description"]}}]),

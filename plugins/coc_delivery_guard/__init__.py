@@ -49,8 +49,8 @@ def _transform(*, response_text: str = "", session_id: str = "", **_: Any) -> st
     with _lock:
         required = _pending.pop(session_id, [])
     missing = [line for line in required if line not in response_text]
-    if "你" in response_text:
-        logger.warning("CoC narration may contain second-person PC reference; response was not rewritten")
+    if "你" in response_text or "两位" in response_text:
+        logger.warning("CoC narration may substitute a pronoun or group label for exact PC names; response was not rewritten")
     if not missing:
         return None
     return "\n".join(missing) + "\n\n" + response_text

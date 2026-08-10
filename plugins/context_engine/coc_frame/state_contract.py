@@ -167,6 +167,7 @@ FIELD_DICTIONARY: list[dict[str, Any]] = [
     field("world.pending_action_gates.*.rule_bundle_ids", "模型为该事务明确请求的规则包 ID。"),
     field("world.pending_action_gates.*.resolution_form", "行动齐全后生成的本次专属只写表单；collecting_actions 时为 null。"),
     field("world.pending_action_gates.*.resolution_form.form_id", "本表单稳定 ID；resolve 必须原样回传。"),
+    field("world.pending_action_gates.*.resolution_form.form_contract_version", "裁定表单合同版本；v5.0.2 生成整数 2。旧表单在下次使用时由引擎确定性重建。"),
     field("world.pending_action_gates.*.resolution_form.state_version", "生成表单时的快照版本；resolve 必须原样回传。"),
     field("world.pending_action_gates.*.resolution_form.form_hash", "表单允许范围的内容摘要；只读防篡改标记。"),
     field("world.pending_action_gates.*.resolution_form.required_outcomes_for", "answers.action_outcomes 必须精确覆盖的角色。"),
@@ -181,6 +182,8 @@ FIELD_DICTIONARY: list[dict[str, Any]] = [
     field("world.pending_action_gates.*.resolution_form.applicable_stake_by_check.*.passed_declared_difficulty", "该骰点是否达到 check.difficulty 声明的难度。"),
     field("world.pending_action_gates.*.resolution_form.applicable_stake_by_check.*.source", "实际采用的 stakes 键：success、failure 或 fumble。"),
     field("world.pending_action_gates.*.resolution_form.applicable_stake_by_check.*.text", "action_outcome 不得超出的预声明结果边界。"),
+    field("world.pending_action_gates.*.resolution_form.locked_action_outcomes", "引擎根据冻结 ability check 和适用 stake 预填的角色结果；resolve 必须逐字保留。"),
+    field("world.pending_action_gates.*.resolution_form.locked_action_outcomes.*", "指定角色不可改写的检定结果文本；多个检定按 check ID 稳定组合。"),
     field("world.pending_action_gates.*.resolution_form.required_effect_slots", "必须提交的状态效果槽；每槽从 choose_exactly_one 复制一个互斥模板。"),
     field("world.pending_action_gates.*.resolution_form.required_effect_slots.*.slot_id", "本表单内必填效果槽的稳定 ID。"),
     field("world.pending_action_gates.*.resolution_form.required_effect_slots.*.kind", "该槽唯一允许的效果类型。"),
@@ -229,7 +232,7 @@ EFFECT_KINDS = (
 
 EFFECT_HELP: dict[str, str] = {
     "action_outcome": "为一个已提交行动写入本轮确定结果；不直接修改其他状态。",
-    "keeper_ruling": "记录有意义的非骰剧情裁定、依据和结果。",
+    "keeper_ruling": "记录真正影响行动可能性的非骰剧情裁定；普通行动、没有掷骰或重复检定结果不得使用。",
     "whereabouts_change": "唯一允许改变角色场景、场景内位置或计时旅行的效果。",
     "world_fact_change": "新增、替换或移除客观世界事实。",
     "character_belief_change": "只改变指定角色的相信、怀疑或否认，不改变世界事实。",
@@ -253,11 +256,12 @@ EFFECT_CONTRACTS: dict[str, dict[str, Any]] = {
         "kind": "固定为 keeper_ruling。", "character": "裁定直接涉及的精确 PC 名。", "basis": "已加载场景事实、持有物、状态或能力依据。", "result": "该依据导致的确定裁定结果。", "ability": "只有实际使用角色能力但未掷骰时才填写的能力对象。", "ability.name": "实际使用的能力名。", "ability.value": "可选的当前能力整数值；未知时省略。",
     }, [{"when": "记录有意义的非骰裁定", "required": ["kind", "character", "basis", "result"], "optional": ["ability"]}]),
     "whereabouts_change": effect_contract(EFFECT_HELP["whereabouts_change"], {
-        "kind": "固定为 whereabouts_change。", "character": "具有对应 travel action 的精确角色名。", "status": "互斥结果 arrived、blocked 或 traveling。", "scene_id": "arrived 时必须等于 action.travel.to。", "destination_scene_id": "traveling 时必须等于 action.travel.to。", "position_note": "结算后的精确叙事位置。", "basis": "blocked 时角色为何没有改变锚定场景。",
+        "kind": "固定为 whereabouts_change。", "character": "位置发生变化的精确角色名。", "status": "互斥结果 arrived、blocked、traveling 或 repositioned。", "scene_id": "arrived 时等于 action.travel.to；repositioned 时必须等于角色当前锚定场景。", "destination_scene_id": "traveling 时必须等于 action.travel.to。", "position_note": "结算后的精确叙事位置。", "basis": "blocked 时角色为何没有改变锚定场景。",
     }, [
         {"when": "arrived", "required": ["kind", "character", "status", "scene_id", "position_note"], "forbidden": ["destination_scene_id", "basis"]},
         {"when": "blocked", "required": ["kind", "character", "status", "position_note", "basis"], "forbidden": ["scene_id", "destination_scene_id"]},
         {"when": "traveling", "required": ["kind", "character", "status", "destination_scene_id", "position_note"], "forbidden": ["scene_id", "basis"]},
+        {"when": "repositioned", "required": ["kind", "character", "status", "scene_id", "position_note"], "forbidden": ["destination_scene_id", "basis"]},
     ]),
     "world_fact_change": effect_contract(EFFECT_HELP["world_fact_change"], {
         "kind": "固定为 world_fact_change。", "operation": "upsert 建立/替换；remove 删除。", "fact_id": "稳定客观事实 ID。", "statement": "upsert 时的完整客观陈述。", "subject_refs": "事实涉及的结构引用数组。", "visibility": "keeper_only 或 shared。",

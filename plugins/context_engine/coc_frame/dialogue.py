@@ -246,7 +246,8 @@ def current_turn_contract(request_messages: list[dict[str, Any]] | None, incomin
             "allowed_tools": ["coc_context_play", "coc_context_session"],
             "minimal_call": {"tool": "coc_context_play", "arguments": {"operation": "submit", "actions": ["<player-declared actions>"]}},
             "optional_nonempty_fields": ["checks", "events", "rules_needed"],
-            "instruction": "Make one adjudication pass, then one submit. If a check is needed, include it now with its action; never wait for the resolution form. Add events only for a real scoped incident requiring synchronization, never to group independent actions. Add rules_needed only when needed. Omit every empty optional field; never send checks/events/rules_needed as []. Never send state fields, participants, gate scope, answers, or resolution.",
+            "decision_card": ["Copy every player-declared action once", "Add a check only for one meaningful uncertainty in one skill domain", "Add an event only for a real scoped synchronization incident", "Add rules only when the current route lacks them", "Omit every unused optional field and submit once"],
+            "instruction": "Follow decision_card once, then make one submit. Do not debate alternative call shapes. A check purpose answers one uncertainty in one skill domain and must be included with its action now. Never use events to group independent actions. Omit every empty optional field; never send checks/events/rules_needed as []. Never send state fields, participants, gate scope, answers, or resolution.",
         }
     if not tool_result.get("ok"):
         contract = {"mode": "repair_tool_call", "allowed_tools": [tool_name] if tool_name else [], "error": tool_result.get("error", "unknown tool error")}
@@ -261,17 +262,17 @@ def current_turn_contract(request_messages: list[dict[str, Any]] | None, incomin
         return {"mode": "show_catalog", "allowed_tools": [], "tool_calls_allowed": False, "instruction": "Present this catalog once and ask for the missing choice. Use exact character names; do not scan files.", "catalog": result}
     if tool_name == "coc_context_setup":
         if result.get("next_step") == "narrate_opening":
-            return {"mode": "narrate_opening", "allowed_tools": [], "tool_calls_allowed": False, "instruction": "Narrate the loaded entry guide, name every PC explicitly, then ask each named PC what they do. Do not call setup or play."}
+            return {"mode": "narrate_opening", "allowed_tools": [], "tool_calls_allowed": False, "instruction": "Narrate only the narration-safe player-readable entry section, name every PC explicitly, then ask each named PC what they do. Never use 你、你们、两位 for PCs. Do not call setup or play."}
         return {"mode": result.get("next_step", "complete_setup"), "allowed_tools": ["coc_context_setup"], "instruction": "Continue with exactly one setup operation or ask only for missing player input.", "missing": result.get("missing", [])}
     if tool_name == "coc_context_session":
         if result.get("next_step") == "narrate_resume":
-            return {"mode": "narrate_resume", "allowed_tools": [], "tool_calls_allowed": False, "instruction": "Briefly restore the loaded situation using exact PC names, then ask the named PCs for actions. Do not call setup."}
+            return {"mode": "narrate_resume", "allowed_tools": [], "tool_calls_allowed": False, "instruction": "Briefly restore only the narration-safe situation using every exact PC name, then ask the named PCs for actions. Never use 你、你们、两位 for PCs. Do not call setup."}
         return {"mode": result.get("next_step", "session_complete"), "allowed_tools": [], "tool_calls_allowed": False, "instruction": "Report the session operation without advancing the story.", "session_result": result}
     status = result.get("status")
     if status == "waiting_for":
         return {"mode": "collect_actions", "allowed_tools": ["coc_context_play"], "required_operation": "continue", "gate_id": result.get("gate_id"), "instruction": "Ask only waiting_for characters. After they answer, copy next_call and fill only its actions array.", "waiting_for": result.get("waiting_for", []), "next_call": result.get("next_call", {})}
     if status == "ready_to_resolve":
-        return {"mode": "fill_resolution_form", "allowed_tools": ["coc_context_play"], "required_operation": "resolve", "gate_id": result.get("gate_id"), "instruction": "Copy next_call.arguments exactly. Replace every action_outcomes placeholder while staying within resolution_form.applicable_stake_by_check; use only allowed effects. Use saved checks; never reroll, resend actions, or reconsider the submit shape.", "next_call": result.get("next_call", {}), "destinations": result.get("destinations", []), "rules_loaded": result.get("rules_loaded", []), "checks": result.get("checks", {})}
+        return {"mode": "fill_resolution_form", "allowed_tools": ["coc_context_play"], "required_operation": "resolve", "gate_id": result.get("gate_id"), "instruction": "Copy next_call.arguments exactly. Preserve every locked_action_outcomes value verbatim; replace only remaining placeholders and add only necessary allowed effects. Do not recalculate dice, reinterpret stakes, repeat a check as keeper_ruling, resend actions, reconsider submit, inspect files, or reread skills.", "next_call": result.get("next_call", {}), "destinations": result.get("destinations", []), "rules_loaded": result.get("rules_loaded", []), "checks": result.get("checks", {})}
     if status == "resolved":
-        return {"mode": "narrate_committed", "allowed_tools": [], "tool_calls_allowed": False, "instruction": "Narrate only narration_packet plus loaded visible facts. Show meaningful visible checks/rulings. Use exact PC names, never 你/你们 for PCs.", "narration_packet": result.get("narration_packet", {})}
+        return {"mode": "narrate_committed", "allowed_tools": [], "tool_calls_allowed": False, "instruction": "Narrate only narration_packet and the narration-safe player-readable route. Show meaningful visible checks/rulings. Use every exact PC name; never use 你、你们、两位 or another substitute for PCs.", "narration_packet": result.get("narration_packet", {})}
     return {"mode": "stop", "allowed_tools": [], "tool_calls_allowed": False, "instruction": "Do not infer a new call from older traces."}
