@@ -19,6 +19,12 @@ streaming:
 context:
   engine: coc_frame
 
+# General plugins are opt-in in current Hermes releases. The context engine is
+# selected above; the delivery guard must also be enabled explicitly.
+plugins:
+  enabled:
+    - coc-delivery-guard
+
 # coc_frame owns request-local compaction. Keep Hermes gateway hygiene from
 # rewriting the persisted dialogue transcript behind its commit boundary.
 compression:

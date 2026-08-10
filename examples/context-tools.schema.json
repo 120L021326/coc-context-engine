@@ -621,7 +621,7 @@
       }
     },
     {
-      "description": "active lifecycle 的唯一游戏入口。同一玩家消息只能成功 submit/continue 一次。可选字段无内容时必须省略，不能发送 []。检定的 difficulty 与 adjudication_basis 必须在首次提交时确定。resolve 复制专属表单，并原子提交 outcomes、effects 与最终 narration。",
+      "description": "active lifecycle 的唯一游戏入口。同一玩家消息只能成功 submit/continue 一次。可选字段无内容时必须省略，不能发送 []。检定与 effect_commitments 在首次提交时确定；引擎据此锁定适用 stake 和持久效果。ready_to_resolve 后必须逐字段复制 next_call.arguments；narration block 仅可增加可选 lead_in，结果由引擎从 action_outcomes 唯一合成。",
       "name": "coc_context_play",
       "parameters": {
         "additionalProperties": false,
@@ -642,7 +642,7 @@
                           "type": "string"
                         },
                         "intent": {
-                          "description": "按玩家原始声明的粒度记录意图，不得用 guide 隐藏内容扩写。",
+                          "description": "按玩家原始声明的粒度记录唯一意图，不得用 guide 隐藏内容扩写，也不得自动追加下一步动作。开锁/开门不等于跨过入口，发现不等于取得，抵达地点不等于进入内部；只有玩家原话明确包含后续动作时才一并记录。",
                           "minLength": 1,
                           "type": "string"
                         },
@@ -698,7 +698,7 @@
                           "type": "string"
                         },
                         "intent": {
-                          "description": "按玩家原始声明的粒度记录意图，不得用 guide 隐藏内容扩写。",
+                          "description": "按玩家原始声明的粒度记录唯一意图，不得用 guide 隐藏内容扩写，也不得自动追加下一步动作。开锁/开门不等于跨过入口，发现不等于取得，抵达地点不等于进入内部；只有玩家原话明确包含后续动作时才一并记录。",
                           "minLength": 1,
                           "type": "string"
                         },
@@ -751,6 +751,62 @@
                   "oneOf": [
                     {
                       "additionalProperties": false,
+                      "allOf": [
+                        {
+                          "if": {
+                            "anyOf": [
+                              {
+                                "required": [
+                                  "bonus"
+                                ]
+                              },
+                              {
+                                "required": [
+                                  "penalty"
+                                ]
+                              }
+                            ]
+                          },
+                          "then": {
+                            "properties": {
+                              "adjudication_basis": {
+                                "required": [
+                                  "modifier_reason"
+                                ]
+                              }
+                            }
+                          }
+                        },
+                        {
+                          "if": {
+                            "not": {
+                              "anyOf": [
+                                {
+                                  "required": [
+                                    "bonus"
+                                  ]
+                                },
+                                {
+                                  "required": [
+                                    "penalty"
+                                  ]
+                                }
+                              ]
+                            }
+                          },
+                          "then": {
+                            "properties": {
+                              "adjudication_basis": {
+                                "not": {
+                                  "required": [
+                                    "modifier_reason"
+                                  ]
+                                }
+                              }
+                            }
+                          }
+                        }
+                      ],
                       "properties": {
                         "ability": {
                           "description": "能直接回答 purpose 的唯一能力或属性名；不得因为数值更高而改用只负责观察、但不能解释专业含义的技能。",
@@ -768,12 +824,36 @@
                           "uniqueItems": true
                         },
                         "adjudication_basis": {
-                          "description": "用一句话说明该能力领域为何能直接回答 purpose，以及工具与环境为何支持声明的 difficulty；不得用较高但不相关的技能代替适用技能，不得引用模组预期路线。",
-                          "minLength": 1,
-                          "type": "string"
+                          "additionalProperties": false,
+                          "properties": {
+                            "ability_reason": {
+                              "description": "用当前行动方法和能力职责说明该能力为何能直接回答 purpose；不得仅写角色擅长或数值较高。",
+                              "maxLength": 160,
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "difficulty_reason": {
+                              "description": "引用当前任务、guide、状态或规则中的具体阻力，并说明该阻力为何对应声明的 difficulty；不得只写‘典型/常规挑战’，也不得使用紧张感、模组路线或期望结果作为依据。",
+                              "maxLength": 200,
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "modifier_reason": {
+                              "description": "仅在填写 bonus 或 penalty 时说明当前工具、方法、协助、伤势或环境为何产生该临时修正；没有修正时省略。",
+                              "maxLength": 160,
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "ability_reason",
+                            "difficulty_reason"
+                          ],
+                          "type": "object"
                         },
                         "bonus": {
-                          "minimum": 0,
+                          "description": "可选；仅表示工具、方法、协助或环境带来的奖励骰数量。没有奖励骰时完全省略。",
+                          "minimum": 1,
                           "type": "integer"
                         },
                         "dice": {
@@ -781,7 +861,7 @@
                           "type": "string"
                         },
                         "difficulty": {
-                          "description": "本次检定实际要求的明确难度；不得省略并依赖默认值。",
+                          "description": "任务本身内在阻力对应的难度：普通、困难或极难。不得为了制造紧张感、保护模组路线或补偿奖惩骰而改变；情境有利/不利只写 bonus/penalty。",
                           "enum": [
                             "normal",
                             "hard",
@@ -803,11 +883,12 @@
                           "type": "string"
                         },
                         "penalty": {
-                          "minimum": 0,
+                          "description": "可选；仅表示工具、方法、伤势或环境带来的惩罚骰数量。没有惩罚骰时完全省略。",
+                          "minimum": 1,
                           "type": "integer"
                         },
                         "purpose": {
-                          "description": "只写一个真正不确定的问题，并且只使用一个技能领域。确定性拿取、无争议动作、明显感官事实和基本布局不建立检定；不得把多个线索或其他能力的判断合并进同一次检定。",
+                          "description": "只写一个真正不确定、且其结果边界已由当前 guide、世界状态或规则支持的问题，并且只使用一个技能领域。确定性拿取、无争议动作、明显感官事实和基本布局不建立检定；不得为了使行动值得掷骰而创造新线索、新事实或第二个问题。",
                           "minLength": 1,
                           "type": "string"
                         },
@@ -815,7 +896,7 @@
                           "additionalProperties": false,
                           "properties": {
                             "failure": {
-                              "description": "未达到声明难度时允许的普通失败边界；不得在掷骰后扩大代价。",
+                              "description": "未达到声明难度时允许的普通失败边界；必须受同一已加载信息边界约束，不得在掷骰后扩大代价。",
                               "minLength": 1,
                               "type": "string"
                             },
@@ -825,7 +906,7 @@
                               "type": "string"
                             },
                             "success": {
-                              "description": "达到声明难度时允许的完整结果边界；大成功、极限、困难和普通成功均不得超出此边界。若成功是否造成永久破坏有意义，必须在掷骰前明确写入。",
+                              "description": "达到声明难度时允许的完整结果边界；只回答 action.intent 与 purpose，不得替角色追加下一步动作。开锁/开门不自动使角色跨过入口，发现不自动取得，抵达不自动进入内部。结果必须能从当前 guide、世界状态、规则或声明动作的直接机械结果得到，不得新造日期、身份、关系、物品或线索。大成功、极限、困难和普通成功均不得超出此边界。若成功是否造成永久破坏有意义，必须在掷骰前明确写入。",
                               "minLength": 1,
                               "type": "string"
                             }
@@ -896,7 +977,7 @@
                           "type": "string"
                         },
                         "purpose": {
-                          "description": "只写一个真正不确定的问题，并且只使用一个技能领域。确定性拿取、无争议动作、明显感官事实和基本布局不建立检定；不得把多个线索或其他能力的判断合并进同一次检定。",
+                          "description": "只写一个真正不确定、且其结果边界已由当前 guide、世界状态或规则支持的问题，并且只使用一个技能领域。确定性拿取、无争议动作、明显感官事实和基本布局不建立检定；不得为了使行动值得掷骰而创造新线索、新事实或第二个问题。",
                           "minLength": 1,
                           "type": "string"
                         },
@@ -923,462 +1004,12 @@
                 "minItems": 1,
                 "type": "array"
               },
-              "events": {
-                "description": "可选字段；仅在至少有一项时发送。没有内容时必须完全省略该字段，不得发送空数组 []。 只用于确实存在且具有结构化影响范围的剧情事件；不得用于包装互不依赖的角色行动。",
+              "effect_commitments": {
+                "description": "可选字段；仅在至少有一项时发送。没有内容时必须完全省略该字段，不得发送空数组 []。 只声明本轮已经能够确定的持久状态语义：明确拿取等确定变化绑定 action；检定 stake 中预先声明的持久后果绑定 check_stake。travel 的 arrived/blocked/traveling 永远不在这里填写，必须等目的地 guide 加载后从表单 required_effect_slots 选择。位置只记录空间锚点，门锁、照明、损坏等可变环境状态只写 world_fact_change，不得在 position_note 双写。引擎不从自然语言推断。",
                 "items": {
                   "additionalProperties": false,
                   "properties": {
-                    "response_required": {
-                      "type": "boolean"
-                    },
-                    "scope": {
-                      "oneOf": [
-                        {
-                          "additionalProperties": false,
-                          "properties": {
-                            "type": {
-                              "enum": [
-                                "global"
-                              ],
-                              "type": "string"
-                            }
-                          },
-                          "required": [
-                            "type"
-                          ],
-                          "type": "object"
-                        },
-                        {
-                          "additionalProperties": false,
-                          "properties": {
-                            "ids": {
-                              "items": {
-                                "description": "当前会话中的精确角色名。",
-                                "minLength": 1,
-                                "type": "string"
-                              },
-                              "minItems": 1,
-                              "type": "array",
-                              "uniqueItems": true
-                            },
-                            "type": {
-                              "enum": [
-                                "characters"
-                              ],
-                              "type": "string"
-                            }
-                          },
-                          "required": [
-                            "type",
-                            "ids"
-                          ],
-                          "type": "object"
-                        },
-                        {
-                          "additionalProperties": false,
-                          "properties": {
-                            "ids": {
-                              "items": {
-                                "minLength": 1,
-                                "type": "string"
-                              },
-                              "minItems": 1,
-                              "type": "array",
-                              "uniqueItems": true
-                            },
-                            "type": {
-                              "enum": [
-                                "scenes"
-                              ],
-                              "type": "string"
-                            }
-                          },
-                          "required": [
-                            "type",
-                            "ids"
-                          ],
-                          "type": "object"
-                        }
-                      ]
-                    },
-                    "type": {
-                      "minLength": 1,
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "type",
-                    "scope"
-                  ],
-                  "type": "object"
-                },
-                "minItems": 1,
-                "type": "array"
-              },
-              "operation": {
-                "enum": [
-                  "submit"
-                ],
-                "type": "string"
-              },
-              "rules_needed": {
-                "description": "可选字段；仅在至少有一项时发送。没有内容时必须完全省略该字段，不得发送空数组 []。 只请求当前 route 尚未稳定加载但本次确实需要的规则包。",
-                "items": {
-                  "enum": [
-                    "skills",
-                    "combat",
-                    "sanity",
-                    "chase",
-                    "monsters",
-                    "healing",
-                    "keeper",
-                    "endgame"
-                  ],
-                  "type": "string"
-                },
-                "minItems": 1,
-                "type": "array",
-                "uniqueItems": true
-              }
-            },
-            "required": [
-              "operation",
-              "actions"
-            ],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "properties": {
-              "actions": {
-                "description": "只填写 waiting_for 中本次新声明角色的行动；工具模板中的 [] 是待填写占位符，填好前不得调用。",
-                "items": {
-                  "oneOf": [
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "character": {
-                          "description": "当前会话中的精确角色名。",
-                          "minLength": 1,
-                          "type": "string"
-                        },
-                        "intent": {
-                          "description": "按玩家原始声明的粒度记录意图，不得用 guide 隐藏内容扩写。",
-                          "minLength": 1,
-                          "type": "string"
-                        },
-                        "kind": {
-                          "enum": [
-                            "act"
-                          ],
-                          "type": "string"
-                        },
-                        "spoken": {
-                          "description": "仅填写玩家实际说出的 PC 台词；没有则省略。",
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "character",
-                        "kind",
-                        "intent"
-                      ],
-                      "type": "object"
-                    },
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "character": {
-                          "description": "当前会话中的精确角色名。",
-                          "minLength": 1,
-                          "type": "string"
-                        },
-                        "kind": {
-                          "enum": [
-                            "pass"
-                          ],
-                          "type": "string"
-                        },
-                        "spoken": {
-                          "description": "仅填写玩家实际说出的 PC 台词；没有则省略。",
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "character",
-                        "kind"
-                      ],
-                      "type": "object"
-                    },
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "character": {
-                          "description": "当前会话中的精确角色名。",
-                          "minLength": 1,
-                          "type": "string"
-                        },
-                        "intent": {
-                          "description": "按玩家原始声明的粒度记录意图，不得用 guide 隐藏内容扩写。",
-                          "minLength": 1,
-                          "type": "string"
-                        },
-                        "kind": {
-                          "enum": [
-                            "travel"
-                          ],
-                          "type": "string"
-                        },
-                        "spoken": {
-                          "description": "仅填写玩家实际说出的 PC 台词；没有则省略。",
-                          "type": "string"
-                        },
-                        "travel": {
-                          "additionalProperties": false,
-                          "properties": {
-                            "required_ticks": {
-                              "description": "仅在计时旅行需要多个时间片时填写。",
-                              "minimum": 2,
-                              "type": "integer"
-                            },
-                            "to": {
-                              "description": "目标场景 guide 文件名。",
-                              "minLength": 1,
-                              "type": "string"
-                            }
-                          },
-                          "required": [
-                            "to"
-                          ],
-                          "type": "object"
-                        }
-                      },
-                      "required": [
-                        "character",
-                        "kind",
-                        "intent",
-                        "travel"
-                      ],
-                      "type": "object"
-                    }
-                  ]
-                },
-                "minItems": 1,
-                "type": "array"
-              },
-              "checks": {
-                "description": "可选字段；仅在至少有一项时发送。没有内容时必须完全省略该字段，不得发送空数组 []。 只能包含这些新 actions 对应的检定。",
-                "items": {
-                  "oneOf": [
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "ability": {
-                          "description": "能直接回答 purpose 的唯一能力或属性名；不得因为数值更高而改用只负责观察、但不能解释专业含义的技能。",
-                          "minLength": 1,
-                          "type": "string"
-                        },
-                        "actors": {
-                          "items": {
-                            "description": "当前会话中的精确角色名。",
-                            "minLength": 1,
-                            "type": "string"
-                          },
-                          "minItems": 1,
-                          "type": "array",
-                          "uniqueItems": true
-                        },
-                        "adjudication_basis": {
-                          "description": "用一句话说明该能力领域为何能直接回答 purpose，以及工具与环境为何支持声明的 difficulty；不得用较高但不相关的技能代替适用技能，不得引用模组预期路线。",
-                          "minLength": 1,
-                          "type": "string"
-                        },
-                        "bonus": {
-                          "minimum": 0,
-                          "type": "integer"
-                        },
-                        "dice": {
-                          "pattern": "^[0-9]*[dD][0-9]+([+-][0-9]+)?$",
-                          "type": "string"
-                        },
-                        "difficulty": {
-                          "description": "本次检定实际要求的明确难度；不得省略并依赖默认值。",
-                          "enum": [
-                            "normal",
-                            "hard",
-                            "extreme"
-                          ],
-                          "type": "string"
-                        },
-                        "hidden": {
-                          "type": "boolean"
-                        },
-                        "id": {
-                          "minLength": 1,
-                          "type": "string"
-                        },
-                        "kind": {
-                          "enum": [
-                            "ability"
-                          ],
-                          "type": "string"
-                        },
-                        "penalty": {
-                          "minimum": 0,
-                          "type": "integer"
-                        },
-                        "purpose": {
-                          "description": "只写一个真正不确定的问题，并且只使用一个技能领域。确定性拿取、无争议动作、明显感官事实和基本布局不建立检定；不得把多个线索或其他能力的判断合并进同一次检定。",
-                          "minLength": 1,
-                          "type": "string"
-                        },
-                        "stakes": {
-                          "additionalProperties": false,
-                          "properties": {
-                            "failure": {
-                              "description": "未达到声明难度时允许的普通失败边界；不得在掷骰后扩大代价。",
-                              "minLength": 1,
-                              "type": "string"
-                            },
-                            "fumble": {
-                              "description": "可选；仅当大失败确有不同且已预先确定的后果时填写。省略时大失败沿用 failure。",
-                              "minLength": 1,
-                              "type": "string"
-                            },
-                            "success": {
-                              "description": "达到声明难度时允许的完整结果边界；大成功、极限、困难和普通成功均不得超出此边界。若成功是否造成永久破坏有意义，必须在掷骰前明确写入。",
-                              "minLength": 1,
-                              "type": "string"
-                            }
-                          },
-                          "required": [
-                            "success",
-                            "failure"
-                          ],
-                          "type": "object"
-                        },
-                        "target": {
-                          "description": "角色当前该项能力或属性的精确值。",
-                          "maximum": 100,
-                          "minimum": 0,
-                          "type": "integer"
-                        },
-                        "trigger": {
-                          "enum": [
-                            "declared",
-                            "automatic"
-                          ],
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "id",
-                        "kind",
-                        "ability",
-                        "target",
-                        "difficulty",
-                        "adjudication_basis",
-                        "dice",
-                        "actors",
-                        "trigger",
-                        "purpose",
-                        "stakes"
-                      ],
-                      "type": "object"
-                    },
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "actors": {
-                          "items": {
-                            "description": "当前会话中的精确角色名。",
-                            "minLength": 1,
-                            "type": "string"
-                          },
-                          "minItems": 1,
-                          "type": "array",
-                          "uniqueItems": true
-                        },
-                        "dice": {
-                          "pattern": "^[0-9]*[dD][0-9]+([+-][0-9]+)?$",
-                          "type": "string"
-                        },
-                        "hidden": {
-                          "type": "boolean"
-                        },
-                        "id": {
-                          "minLength": 1,
-                          "type": "string"
-                        },
-                        "kind": {
-                          "enum": [
-                            "effect"
-                          ],
-                          "type": "string"
-                        },
-                        "purpose": {
-                          "description": "只写一个真正不确定的问题，并且只使用一个技能领域。确定性拿取、无争议动作、明显感官事实和基本布局不建立检定；不得把多个线索或其他能力的判断合并进同一次检定。",
-                          "minLength": 1,
-                          "type": "string"
-                        },
-                        "trigger": {
-                          "enum": [
-                            "declared",
-                            "automatic"
-                          ],
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "id",
-                        "kind",
-                        "dice",
-                        "actors",
-                        "trigger",
-                        "purpose"
-                      ],
-                      "type": "object"
-                    }
-                  ]
-                },
-                "minItems": 1,
-                "type": "array"
-              },
-              "gate_id": {
-                "minLength": 1,
-                "type": "string"
-              },
-              "operation": {
-                "enum": [
-                  "continue"
-                ],
-                "type": "string"
-              }
-            },
-            "required": [
-              "operation",
-              "gate_id",
-              "actions"
-            ],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "properties": {
-              "answers": {
-                "additionalProperties": false,
-                "properties": {
-                  "action_outcomes": {
-                    "additionalProperties": {
-                      "minLength": 1,
-                      "type": "string"
-                    },
-                    "minProperties": 1,
-                    "type": "object"
-                  },
-                  "effects": {
-                    "description": "必填数组；没有状态变化时明确发送 []。这是空可选字段省略规则的唯一数组例外。",
-                    "items": {
+                    "effect": {
                       "oneOf": [
                         {
                           "additionalProperties": false,
@@ -1448,7 +1079,7 @@
                               "type": "string"
                             },
                             "position_note": {
-                              "description": "结算后的精确叙事位置。",
+                              "description": "结算后的纯空间锚点，只回答角色在哪里；不得写门锁、照明、损坏或 NPC 状态。可变环境状态只用 world_fact_change。",
                               "minLength": 1,
                               "type": "string"
                             },
@@ -1495,7 +1126,7 @@
                               "type": "string"
                             },
                             "position_note": {
-                              "description": "结算后的精确叙事位置。",
+                              "description": "结算后的纯空间锚点，只回答角色在哪里；不得写门锁、照明、损坏或 NPC 状态。可变环境状态只用 world_fact_change。",
                               "minLength": 1,
                               "type": "string"
                             },
@@ -1537,7 +1168,7 @@
                               "type": "string"
                             },
                             "position_note": {
-                              "description": "结算后的精确叙事位置。",
+                              "description": "结算后的纯空间锚点，只回答角色在哪里；不得写门锁、照明、损坏或 NPC 状态。可变环境状态只用 world_fact_change。",
                               "minLength": 1,
                               "type": "string"
                             },
@@ -1574,7 +1205,7 @@
                               "type": "string"
                             },
                             "position_note": {
-                              "description": "结算后的精确叙事位置。",
+                              "description": "结算后的纯空间锚点，只回答角色在哪里；不得写门锁、照明、损坏或 NPC 状态。可变环境状态只用 world_fact_change。",
                               "minLength": 1,
                               "type": "string"
                             },
@@ -1702,7 +1333,7 @@
                               "type": "string"
                             },
                             "statement": {
-                              "description": "upsert 时的完整客观陈述。",
+                              "description": "upsert 时的完整客观陈述；门锁、照明、损坏等可变环境状态只写在这里，不复制进 position_note。",
                               "minLength": 1,
                               "type": "string"
                             },
@@ -2009,7 +1640,7 @@
                           "properties": {
                             "holder": {
                               "additionalProperties": false,
-                              "description": "place/transfer 后唯一持有位置。",
+                              "description": "place/transfer 后唯一当前持有位置。仅发现时 holder 是场景；若首次纳入追踪的同一行动也明确取得，place 可直接以该角色为 holder。",
                               "properties": {
                                 "id": {
                                   "minLength": 1,
@@ -2047,7 +1678,7 @@
                               "type": "string"
                             },
                             "operation": {
-                              "description": "place、transfer 或 consume。",
+                              "description": "place、transfer 或 consume。place 用于把 guide 中已有稳定 ID、但尚未进入状态的重要物品首次放入当前客观世界；transfer 用于已经追踪物品的取得、转交或放下；consume 用于消耗。",
                               "enum": [
                                 "place",
                                 "transfer"
@@ -2084,7 +1715,2864 @@
                               "type": "string"
                             },
                             "operation": {
-                              "description": "place、transfer 或 consume。",
+                              "description": "place、transfer 或 consume。place 用于把 guide 中已有稳定 ID、但尚未进入状态的重要物品首次放入当前客观世界；transfer 用于已经追踪物品的取得、转交或放下；consume 用于消耗。",
+                              "enum": [
+                                "consume"
+                              ],
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "operation",
+                            "item_id",
+                            "character"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "anyOf": [
+                            {
+                              "required": [
+                                "stats"
+                              ]
+                            },
+                            {
+                              "required": [
+                                "conditions"
+                              ]
+                            },
+                            {
+                              "required": [
+                                "notes"
+                              ]
+                            }
+                          ],
+                          "properties": {
+                            "character": {
+                              "description": "当前会话中的精确角色名。",
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "conditions": {
+                              "additionalProperties": false,
+                              "description": "机械状态 add/remove 差量。",
+                              "minProperties": 1,
+                              "properties": {
+                                "add": {
+                                  "items": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "type": "array",
+                                  "uniqueItems": true
+                                },
+                                "remove": {
+                                  "items": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "type": "array",
+                                  "uniqueItems": true
+                                }
+                              },
+                              "type": "object"
+                            },
+                            "kind": {
+                              "description": "固定为 mechanical_change。",
+                              "enum": [
+                                "mechanical_change"
+                              ],
+                              "type": "string"
+                            },
+                            "notes": {
+                              "additionalProperties": false,
+                              "description": "机械备注 add/remove 差量。",
+                              "minProperties": 1,
+                              "properties": {
+                                "add": {
+                                  "items": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "type": "array",
+                                  "uniqueItems": true
+                                },
+                                "remove": {
+                                  "items": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "type": "array",
+                                  "uniqueItems": true
+                                }
+                              },
+                              "type": "object"
+                            },
+                            "stats": {
+                              "additionalProperties": false,
+                              "description": "hp/san/mp/luck 到新当前整数值的部分对象。",
+                              "minProperties": 1,
+                              "properties": {
+                                "hp": {
+                                  "type": "integer"
+                                },
+                                "luck": {
+                                  "type": "integer"
+                                },
+                                "mp": {
+                                  "type": "integer"
+                                },
+                                "san": {
+                                  "type": "integer"
+                                }
+                              },
+                              "type": "object"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "character"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "minProperties": 3,
+                          "properties": {
+                            "kind": {
+                              "description": "固定为 scene_record_change。",
+                              "enum": [
+                                "scene_record_change"
+                              ],
+                              "type": "string"
+                            },
+                            "npc_ids": {
+                              "additionalProperties": false,
+                              "description": "NPC 稳定 ID 的 add/remove 差量。",
+                              "minProperties": 1,
+                              "properties": {
+                                "add": {
+                                  "items": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "type": "array",
+                                  "uniqueItems": true
+                                },
+                                "remove": {
+                                  "items": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "type": "array",
+                                  "uniqueItems": true
+                                }
+                              },
+                              "type": "object"
+                            },
+                            "phase": {
+                              "description": "新的 exploration/combat/sanity/chase/healing/endgame 阶段。",
+                              "enum": [
+                                "exploration",
+                                "combat",
+                                "sanity",
+                                "chase",
+                                "healing",
+                                "endgame"
+                              ],
+                              "type": "string"
+                            },
+                            "rule_bundle_ids": {
+                              "additionalProperties": false,
+                              "description": "场景稳定规则包 ID 的 add/remove 差量。",
+                              "minProperties": 1,
+                              "properties": {
+                                "add": {
+                                  "items": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "type": "array",
+                                  "uniqueItems": true
+                                },
+                                "remove": {
+                                  "items": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "type": "array",
+                                  "uniqueItems": true
+                                }
+                              },
+                              "type": "object"
+                            },
+                            "scene_id": {
+                              "description": "已允许场景的 guide ID。",
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "summary": {
+                              "description": "该场景新的唯一当前摘要。",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "scene_id"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "can_act": {
+                              "description": "角色目前能否进入行动门。",
+                              "type": "boolean"
+                            },
+                            "character": {
+                              "description": "当前会话中的精确角色名。",
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "kind": {
+                              "description": "固定为 eligibility_change。",
+                              "enum": [
+                                "eligibility_change"
+                              ],
+                              "type": "string"
+                            },
+                            "reason": {
+                              "description": "不能行动的机械原因；能行动时可为空。",
+                              "type": "string"
+                            },
+                            "restore_at_tick": {
+                              "description": "自动恢复的全局 tick；null 表示不自动恢复。",
+                              "type": [
+                                "integer",
+                                "null"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "character",
+                            "can_act"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "countdown_id": {
+                              "description": "稳定倒计时 ID。",
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "kind": {
+                              "description": "固定为 clock_change。",
+                              "enum": [
+                                "clock_change"
+                              ],
+                              "type": "string"
+                            },
+                            "operation": {
+                              "description": "set 建立/替换；remove 删除。",
+                              "enum": [
+                                "set"
+                              ],
+                              "type": "string"
+                            },
+                            "remaining_ticks": {
+                              "description": "set 时的正整数剩余时间片。",
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "scope": {
+                              "description": "set 时的 global/characters/scenes 结构范围。",
+                              "oneOf": [
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "type": {
+                                      "enum": [
+                                        "global"
+                                      ],
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "type"
+                                  ],
+                                  "type": "object"
+                                },
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "ids": {
+                                      "items": {
+                                        "description": "当前会话中的精确角色名。",
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      "minItems": 1,
+                                      "type": "array",
+                                      "uniqueItems": true
+                                    },
+                                    "type": {
+                                      "enum": [
+                                        "characters"
+                                      ],
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "type",
+                                    "ids"
+                                  ],
+                                  "type": "object"
+                                },
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "ids": {
+                                      "items": {
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      "minItems": 1,
+                                      "type": "array",
+                                      "uniqueItems": true
+                                    },
+                                    "type": {
+                                      "enum": [
+                                        "scenes"
+                                      ],
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "type",
+                                    "ids"
+                                  ],
+                                  "type": "object"
+                                }
+                              ]
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "operation",
+                            "countdown_id",
+                            "remaining_ticks",
+                            "scope"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "countdown_id": {
+                              "description": "稳定倒计时 ID。",
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "kind": {
+                              "description": "固定为 clock_change。",
+                              "enum": [
+                                "clock_change"
+                              ],
+                              "type": "string"
+                            },
+                            "operation": {
+                              "description": "set 建立/替换；remove 删除。",
+                              "enum": [
+                                "remove"
+                              ],
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "operation",
+                            "countdown_id"
+                          ],
+                          "type": "object"
+                        }
+                      ]
+                    },
+                    "trigger": {
+                      "description": "action 表示该角色声明中不依赖骰点的确定性持久变化；check_stake 表示只在指定检定实际采用该 stake 时发生。任何场景内位置变化都必须用 whereabouts_change/repositioned 绑定，不能只写进 outcome。travel 的 arrived/blocked/traveling 不得在这里提前声明，必须等待目的地上下文并从 resolution form 的 required_effect_slots 选择。",
+                      "oneOf": [
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "character": {
+                              "description": "当前会话中的精确角色名。",
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "kind": {
+                              "enum": [
+                                "action"
+                              ],
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "character"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "check_id": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "kind": {
+                              "enum": [
+                                "check_stake"
+                              ],
+                              "type": "string"
+                            },
+                            "stake": {
+                              "enum": [
+                                "success",
+                                "failure",
+                                "fumble"
+                              ],
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "check_id",
+                            "stake"
+                          ],
+                          "type": "object"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "trigger",
+                    "effect"
+                  ],
+                  "type": "object"
+                },
+                "minItems": 1,
+                "type": "array"
+              },
+              "events": {
+                "description": "可选字段；仅在至少有一项时发送。没有内容时必须完全省略该字段，不得发送空数组 []。 只用于确实存在且具有结构化影响范围的剧情事件；不得用于包装互不依赖的角色行动。",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "response_required": {
+                      "type": "boolean"
+                    },
+                    "scope": {
+                      "oneOf": [
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "type": {
+                              "enum": [
+                                "global"
+                              ],
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "type"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "ids": {
+                              "items": {
+                                "description": "当前会话中的精确角色名。",
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "minItems": 1,
+                              "type": "array",
+                              "uniqueItems": true
+                            },
+                            "type": {
+                              "enum": [
+                                "characters"
+                              ],
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "type",
+                            "ids"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "ids": {
+                              "items": {
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "minItems": 1,
+                              "type": "array",
+                              "uniqueItems": true
+                            },
+                            "type": {
+                              "enum": [
+                                "scenes"
+                              ],
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "type",
+                            "ids"
+                          ],
+                          "type": "object"
+                        }
+                      ]
+                    },
+                    "type": {
+                      "minLength": 1,
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "scope"
+                  ],
+                  "type": "object"
+                },
+                "minItems": 1,
+                "type": "array"
+              },
+              "operation": {
+                "enum": [
+                  "submit"
+                ],
+                "type": "string"
+              },
+              "rules_needed": {
+                "description": "可选字段；仅在至少有一项时发送。没有内容时必须完全省略该字段，不得发送空数组 []。 只请求当前 route 尚未稳定加载但本次确实需要的规则包。",
+                "items": {
+                  "enum": [
+                    "skills",
+                    "combat",
+                    "sanity",
+                    "chase",
+                    "monsters",
+                    "healing",
+                    "keeper",
+                    "endgame"
+                  ],
+                  "type": "string"
+                },
+                "minItems": 1,
+                "type": "array",
+                "uniqueItems": true
+              }
+            },
+            "required": [
+              "operation",
+              "actions"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "actions": {
+                "description": "只填写 waiting_for 中本次新声明角色的行动；工具模板中的 [] 是待填写占位符，填好前不得调用。",
+                "items": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "character": {
+                          "description": "当前会话中的精确角色名。",
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "intent": {
+                          "description": "按玩家原始声明的粒度记录唯一意图，不得用 guide 隐藏内容扩写，也不得自动追加下一步动作。开锁/开门不等于跨过入口，发现不等于取得，抵达地点不等于进入内部；只有玩家原话明确包含后续动作时才一并记录。",
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "kind": {
+                          "enum": [
+                            "act"
+                          ],
+                          "type": "string"
+                        },
+                        "spoken": {
+                          "description": "仅填写玩家实际说出的 PC 台词；没有则省略。",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "character",
+                        "kind",
+                        "intent"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "character": {
+                          "description": "当前会话中的精确角色名。",
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "kind": {
+                          "enum": [
+                            "pass"
+                          ],
+                          "type": "string"
+                        },
+                        "spoken": {
+                          "description": "仅填写玩家实际说出的 PC 台词；没有则省略。",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "character",
+                        "kind"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "character": {
+                          "description": "当前会话中的精确角色名。",
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "intent": {
+                          "description": "按玩家原始声明的粒度记录唯一意图，不得用 guide 隐藏内容扩写，也不得自动追加下一步动作。开锁/开门不等于跨过入口，发现不等于取得，抵达地点不等于进入内部；只有玩家原话明确包含后续动作时才一并记录。",
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "kind": {
+                          "enum": [
+                            "travel"
+                          ],
+                          "type": "string"
+                        },
+                        "spoken": {
+                          "description": "仅填写玩家实际说出的 PC 台词；没有则省略。",
+                          "type": "string"
+                        },
+                        "travel": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "required_ticks": {
+                              "description": "仅在计时旅行需要多个时间片时填写。",
+                              "minimum": 2,
+                              "type": "integer"
+                            },
+                            "to": {
+                              "description": "目标场景 guide 文件名。",
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "to"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "character",
+                        "kind",
+                        "intent",
+                        "travel"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                },
+                "minItems": 1,
+                "type": "array"
+              },
+              "checks": {
+                "description": "可选字段；仅在至少有一项时发送。没有内容时必须完全省略该字段，不得发送空数组 []。 只能包含这些新 actions 对应的检定。",
+                "items": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "allOf": [
+                        {
+                          "if": {
+                            "anyOf": [
+                              {
+                                "required": [
+                                  "bonus"
+                                ]
+                              },
+                              {
+                                "required": [
+                                  "penalty"
+                                ]
+                              }
+                            ]
+                          },
+                          "then": {
+                            "properties": {
+                              "adjudication_basis": {
+                                "required": [
+                                  "modifier_reason"
+                                ]
+                              }
+                            }
+                          }
+                        },
+                        {
+                          "if": {
+                            "not": {
+                              "anyOf": [
+                                {
+                                  "required": [
+                                    "bonus"
+                                  ]
+                                },
+                                {
+                                  "required": [
+                                    "penalty"
+                                  ]
+                                }
+                              ]
+                            }
+                          },
+                          "then": {
+                            "properties": {
+                              "adjudication_basis": {
+                                "not": {
+                                  "required": [
+                                    "modifier_reason"
+                                  ]
+                                }
+                              }
+                            }
+                          }
+                        }
+                      ],
+                      "properties": {
+                        "ability": {
+                          "description": "能直接回答 purpose 的唯一能力或属性名；不得因为数值更高而改用只负责观察、但不能解释专业含义的技能。",
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "actors": {
+                          "items": {
+                            "description": "当前会话中的精确角色名。",
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "minItems": 1,
+                          "type": "array",
+                          "uniqueItems": true
+                        },
+                        "adjudication_basis": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "ability_reason": {
+                              "description": "用当前行动方法和能力职责说明该能力为何能直接回答 purpose；不得仅写角色擅长或数值较高。",
+                              "maxLength": 160,
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "difficulty_reason": {
+                              "description": "引用当前任务、guide、状态或规则中的具体阻力，并说明该阻力为何对应声明的 difficulty；不得只写‘典型/常规挑战’，也不得使用紧张感、模组路线或期望结果作为依据。",
+                              "maxLength": 200,
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "modifier_reason": {
+                              "description": "仅在填写 bonus 或 penalty 时说明当前工具、方法、协助、伤势或环境为何产生该临时修正；没有修正时省略。",
+                              "maxLength": 160,
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "ability_reason",
+                            "difficulty_reason"
+                          ],
+                          "type": "object"
+                        },
+                        "bonus": {
+                          "description": "可选；仅表示工具、方法、协助或环境带来的奖励骰数量。没有奖励骰时完全省略。",
+                          "minimum": 1,
+                          "type": "integer"
+                        },
+                        "dice": {
+                          "pattern": "^[0-9]*[dD][0-9]+([+-][0-9]+)?$",
+                          "type": "string"
+                        },
+                        "difficulty": {
+                          "description": "任务本身内在阻力对应的难度：普通、困难或极难。不得为了制造紧张感、保护模组路线或补偿奖惩骰而改变；情境有利/不利只写 bonus/penalty。",
+                          "enum": [
+                            "normal",
+                            "hard",
+                            "extreme"
+                          ],
+                          "type": "string"
+                        },
+                        "hidden": {
+                          "type": "boolean"
+                        },
+                        "id": {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "kind": {
+                          "enum": [
+                            "ability"
+                          ],
+                          "type": "string"
+                        },
+                        "penalty": {
+                          "description": "可选；仅表示工具、方法、伤势或环境带来的惩罚骰数量。没有惩罚骰时完全省略。",
+                          "minimum": 1,
+                          "type": "integer"
+                        },
+                        "purpose": {
+                          "description": "只写一个真正不确定、且其结果边界已由当前 guide、世界状态或规则支持的问题，并且只使用一个技能领域。确定性拿取、无争议动作、明显感官事实和基本布局不建立检定；不得为了使行动值得掷骰而创造新线索、新事实或第二个问题。",
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "stakes": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "failure": {
+                              "description": "未达到声明难度时允许的普通失败边界；必须受同一已加载信息边界约束，不得在掷骰后扩大代价。",
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "fumble": {
+                              "description": "可选；仅当大失败确有不同且已预先确定的后果时填写。省略时大失败沿用 failure。",
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "success": {
+                              "description": "达到声明难度时允许的完整结果边界；只回答 action.intent 与 purpose，不得替角色追加下一步动作。开锁/开门不自动使角色跨过入口，发现不自动取得，抵达不自动进入内部。结果必须能从当前 guide、世界状态、规则或声明动作的直接机械结果得到，不得新造日期、身份、关系、物品或线索。大成功、极限、困难和普通成功均不得超出此边界。若成功是否造成永久破坏有意义，必须在掷骰前明确写入。",
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "success",
+                            "failure"
+                          ],
+                          "type": "object"
+                        },
+                        "target": {
+                          "description": "角色当前该项能力或属性的精确值。",
+                          "maximum": 100,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "trigger": {
+                          "enum": [
+                            "declared",
+                            "automatic"
+                          ],
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "kind",
+                        "ability",
+                        "target",
+                        "difficulty",
+                        "adjudication_basis",
+                        "dice",
+                        "actors",
+                        "trigger",
+                        "purpose",
+                        "stakes"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "actors": {
+                          "items": {
+                            "description": "当前会话中的精确角色名。",
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "minItems": 1,
+                          "type": "array",
+                          "uniqueItems": true
+                        },
+                        "dice": {
+                          "pattern": "^[0-9]*[dD][0-9]+([+-][0-9]+)?$",
+                          "type": "string"
+                        },
+                        "hidden": {
+                          "type": "boolean"
+                        },
+                        "id": {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "kind": {
+                          "enum": [
+                            "effect"
+                          ],
+                          "type": "string"
+                        },
+                        "purpose": {
+                          "description": "只写一个真正不确定、且其结果边界已由当前 guide、世界状态或规则支持的问题，并且只使用一个技能领域。确定性拿取、无争议动作、明显感官事实和基本布局不建立检定；不得为了使行动值得掷骰而创造新线索、新事实或第二个问题。",
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "trigger": {
+                          "enum": [
+                            "declared",
+                            "automatic"
+                          ],
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "kind",
+                        "dice",
+                        "actors",
+                        "trigger",
+                        "purpose"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                },
+                "minItems": 1,
+                "type": "array"
+              },
+              "effect_commitments": {
+                "description": "可选字段；仅在至少有一项时发送。没有内容时必须完全省略该字段，不得发送空数组 []。 只能绑定本次新增 action 或 check；确定性持久变化绑定 action，stake 的持久后果绑定 check_stake。travel 的 arrived/blocked/traveling 不得提前绑定。",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "effect": {
+                      "oneOf": [
+                        {
+                          "additionalProperties": false,
+                          "description": "仅记录真正影响行动可能性的非骰裁定。普通确定性行动、仅仅没有掷骰、或重复检定结果都不得使用。",
+                          "properties": {
+                            "ability": {
+                              "additionalProperties": false,
+                              "description": "只有实际使用角色能力但未掷骰时才填写的能力对象。",
+                              "properties": {
+                                "name": {
+                                  "minLength": 1,
+                                  "type": "string"
+                                },
+                                "value": {
+                                  "type": "integer"
+                                }
+                              },
+                              "required": [
+                                "name"
+                              ],
+                              "type": "object"
+                            },
+                            "basis": {
+                              "description": "已加载场景事实、持有物、状态或能力依据。",
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "character": {
+                              "description": "当前会话中的精确角色名。",
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "kind": {
+                              "description": "固定为 keeper_ruling。",
+                              "enum": [
+                                "keeper_ruling"
+                              ],
+                              "type": "string"
+                            },
+                            "result": {
+                              "description": "该依据导致的确定裁定结果。",
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "character",
+                            "basis",
+                            "result"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "character": {
+                              "description": "当前会话中的精确角色名。",
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "kind": {
+                              "description": "固定为 whereabouts_change。",
+                              "enum": [
+                                "whereabouts_change"
+                              ],
+                              "type": "string"
+                            },
+                            "position_note": {
+                              "description": "结算后的纯空间锚点，只回答角色在哪里；不得写门锁、照明、损坏或 NPC 状态。可变环境状态只用 world_fact_change。",
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "scene_id": {
+                              "description": "arrived 时等于 action.travel.to；repositioned 时必须等于角色当前锚定场景。",
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "status": {
+                              "description": "互斥结果 arrived、blocked、traveling 或 repositioned。",
+                              "enum": [
+                                "arrived"
+                              ],
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "character",
+                            "status",
+                            "scene_id",
+                            "position_note"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "basis": {
+                              "description": "blocked 时角色为何没有改变锚定场景。",
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "character": {
+                              "description": "当前会话中的精确角色名。",
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "kind": {
+                              "description": "固定为 whereabouts_change。",
+                              "enum": [
+                                "whereabouts_change"
+                              ],
+                              "type": "string"
+                            },
+                            "position_note": {
+                              "description": "结算后的纯空间锚点，只回答角色在哪里；不得写门锁、照明、损坏或 NPC 状态。可变环境状态只用 world_fact_change。",
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "status": {
+                              "description": "互斥结果 arrived、blocked、traveling 或 repositioned。",
+                              "enum": [
+                                "blocked"
+                              ],
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "character",
+                            "status",
+                            "position_note",
+                            "basis"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "character": {
+                              "description": "当前会话中的精确角色名。",
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "destination_scene_id": {
+                              "description": "traveling 时必须等于 action.travel.to。",
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "kind": {
+                              "description": "固定为 whereabouts_change。",
+                              "enum": [
+                                "whereabouts_change"
+                              ],
+                              "type": "string"
+                            },
+                            "position_note": {
+                              "description": "结算后的纯空间锚点，只回答角色在哪里；不得写门锁、照明、损坏或 NPC 状态。可变环境状态只用 world_fact_change。",
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "status": {
+                              "description": "互斥结果 arrived、blocked、traveling 或 repositioned。",
+                              "enum": [
+                                "traveling"
+                              ],
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "character",
+                            "status",
+                            "destination_scene_id",
+                            "position_note"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "character": {
+                              "description": "当前会话中的精确角色名。",
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "kind": {
+                              "description": "固定为 whereabouts_change。",
+                              "enum": [
+                                "whereabouts_change"
+                              ],
+                              "type": "string"
+                            },
+                            "position_note": {
+                              "description": "结算后的纯空间锚点，只回答角色在哪里；不得写门锁、照明、损坏或 NPC 状态。可变环境状态只用 world_fact_change。",
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "scene_id": {
+                              "description": "arrived 时等于 action.travel.to；repositioned 时必须等于角色当前锚定场景。",
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "status": {
+                              "description": "互斥结果 arrived、blocked、traveling 或 repositioned。",
+                              "enum": [
+                                "repositioned"
+                              ],
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "character",
+                            "status",
+                            "scene_id",
+                            "position_note"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "allOf": [
+                            {
+                              "if": {
+                                "properties": {
+                                  "operation": {
+                                    "const": "upsert"
+                                  }
+                                }
+                              },
+                              "then": {
+                                "required": [
+                                  "statement",
+                                  "disclosure"
+                                ]
+                              }
+                            }
+                          ],
+                          "properties": {
+                            "disclosure": {
+                              "description": "精确玩家知情范围对象。",
+                              "oneOf": [
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "scope": {
+                                      "enum": [
+                                        "keeper_only"
+                                      ],
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "scope"
+                                  ],
+                                  "type": "object"
+                                },
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "scope": {
+                                      "enum": [
+                                        "all_characters"
+                                      ],
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "scope"
+                                  ],
+                                  "type": "object"
+                                },
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "character_ids": {
+                                      "items": {
+                                        "description": "当前会话中的精确角色名。",
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      "minItems": 1,
+                                      "type": "array",
+                                      "uniqueItems": true
+                                    },
+                                    "scope": {
+                                      "enum": [
+                                        "characters"
+                                      ],
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "scope",
+                                    "character_ids"
+                                  ],
+                                  "type": "object"
+                                }
+                              ]
+                            },
+                            "fact_id": {
+                              "description": "稳定客观事实 ID。",
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "kind": {
+                              "description": "固定为 world_fact_change。",
+                              "enum": [
+                                "world_fact_change"
+                              ],
+                              "type": "string"
+                            },
+                            "operation": {
+                              "description": "upsert 建立/替换；remove 删除。",
+                              "enum": [
+                                "upsert",
+                                "remove"
+                              ],
+                              "type": "string"
+                            },
+                            "statement": {
+                              "description": "upsert 时的完整客观陈述；门锁、照明、损坏等可变环境状态只写在这里，不复制进 position_note。",
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "subject_refs": {
+                              "description": "事实涉及的结构引用数组。",
+                              "items": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "id": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "type": {
+                                    "enum": [
+                                      "character",
+                                      "npc",
+                                      "scene",
+                                      "item",
+                                      "fact",
+                                      "thread"
+                                    ],
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "type",
+                                  "id"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "operation",
+                            "fact_id"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "allOf": [
+                            {
+                              "if": {
+                                "properties": {
+                                  "operation": {
+                                    "const": "upsert"
+                                  }
+                                }
+                              },
+                              "then": {
+                                "required": [
+                                  "statement",
+                                  "stance"
+                                ]
+                              }
+                            }
+                          ],
+                          "properties": {
+                            "belief_id": {
+                              "description": "该角色认知空间内的稳定 ID。",
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "character": {
+                              "description": "当前会话中的精确角色名。",
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "kind": {
+                              "description": "固定为 character_belief_change。",
+                              "enum": [
+                                "character_belief_change"
+                              ],
+                              "type": "string"
+                            },
+                            "operation": {
+                              "description": "upsert 建立/替换；remove 删除。",
+                              "enum": [
+                                "upsert",
+                                "remove"
+                              ],
+                              "type": "string"
+                            },
+                            "stance": {
+                              "description": "believes、suspects 或 rejects。",
+                              "enum": [
+                                "believes",
+                                "suspects",
+                                "rejects"
+                              ],
+                              "type": "string"
+                            },
+                            "statement": {
+                              "description": "upsert 时角色持有的命题。",
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "operation",
+                            "character",
+                            "belief_id"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "allOf": [
+                            {
+                              "if": {
+                                "properties": {
+                                  "operation": {
+                                    "const": "upsert"
+                                  }
+                                }
+                              },
+                              "then": {
+                                "required": [
+                                  "from_ref",
+                                  "to_ref",
+                                  "relationship_kind",
+                                  "description"
+                                ]
+                              }
+                            }
+                          ],
+                          "properties": {
+                            "description": {
+                              "description": "当前关系的剧情描述。",
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "from_ref": {
+                              "additionalProperties": false,
+                              "description": "有方向关系的发出方结构引用。",
+                              "properties": {
+                                "id": {
+                                  "minLength": 1,
+                                  "type": "string"
+                                },
+                                "type": {
+                                  "enum": [
+                                    "character",
+                                    "npc",
+                                    "scene",
+                                    "item",
+                                    "fact",
+                                    "thread"
+                                  ],
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "type",
+                                "id"
+                              ],
+                              "type": "object"
+                            },
+                            "kind": {
+                              "description": "固定为 relationship_change。",
+                              "enum": [
+                                "relationship_change"
+                              ],
+                              "type": "string"
+                            },
+                            "operation": {
+                              "description": "upsert 建立/替换；remove 删除。",
+                              "enum": [
+                                "upsert",
+                                "remove"
+                              ],
+                              "type": "string"
+                            },
+                            "relationship_id": {
+                              "description": "稳定关系 ID。",
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "relationship_kind": {
+                              "description": "关系类别；写入状态后字段名为 kind。",
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "to_ref": {
+                              "additionalProperties": false,
+                              "description": "有方向关系的指向方结构引用。",
+                              "properties": {
+                                "id": {
+                                  "minLength": 1,
+                                  "type": "string"
+                                },
+                                "type": {
+                                  "enum": [
+                                    "character",
+                                    "npc",
+                                    "scene",
+                                    "item",
+                                    "fact",
+                                    "thread"
+                                  ],
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "type",
+                                "id"
+                              ],
+                              "type": "object"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "operation",
+                            "relationship_id"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "allOf": [
+                            {
+                              "if": {
+                                "properties": {
+                                  "operation": {
+                                    "const": "upsert"
+                                  }
+                                }
+                              },
+                              "then": {
+                                "required": [
+                                  "summary"
+                                ]
+                              }
+                            }
+                          ],
+                          "properties": {
+                            "kind": {
+                              "description": "固定为 story_thread_change。",
+                              "enum": [
+                                "story_thread_change"
+                              ],
+                              "type": "string"
+                            },
+                            "operation": {
+                              "description": "upsert 新增/更新；remove 表示该问题不再开放。",
+                              "enum": [
+                                "upsert",
+                                "remove"
+                              ],
+                              "type": "string"
+                            },
+                            "related_refs": {
+                              "description": "相关结构引用数组。",
+                              "items": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "id": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "type": {
+                                    "enum": [
+                                      "character",
+                                      "npc",
+                                      "scene",
+                                      "item",
+                                      "fact",
+                                      "thread"
+                                    ],
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "type",
+                                  "id"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "summary": {
+                              "description": "upsert 时未决问题的当前描述。",
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "thread_id": {
+                              "description": "稳定剧情线 ID。",
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "operation",
+                            "thread_id"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "holder": {
+                              "additionalProperties": false,
+                              "description": "place/transfer 后唯一当前持有位置。仅发现时 holder 是场景；若首次纳入追踪的同一行动也明确取得，place 可直接以该角色为 holder。",
+                              "properties": {
+                                "id": {
+                                  "minLength": 1,
+                                  "type": "string"
+                                },
+                                "type": {
+                                  "enum": [
+                                    "character",
+                                    "scene"
+                                  ],
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "type",
+                                "id"
+                              ],
+                              "type": "object"
+                            },
+                            "item_id": {
+                              "description": "重要物品稳定 ID。",
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "kind": {
+                              "description": "固定为 item_placement_change。",
+                              "enum": [
+                                "item_placement_change"
+                              ],
+                              "type": "string"
+                            },
+                            "label": {
+                              "description": "首次 place 时的玩家可见物品名。",
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "operation": {
+                              "description": "place、transfer 或 consume。place 用于把 guide 中已有稳定 ID、但尚未进入状态的重要物品首次放入当前客观世界；transfer 用于已经追踪物品的取得、转交或放下；consume 用于消耗。",
+                              "enum": [
+                                "place",
+                                "transfer"
+                              ],
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "operation",
+                            "item_id",
+                            "holder"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "character": {
+                              "description": "当前会话中的精确角色名。",
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "item_id": {
+                              "description": "重要物品稳定 ID。",
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "kind": {
+                              "description": "固定为 item_placement_change。",
+                              "enum": [
+                                "item_placement_change"
+                              ],
+                              "type": "string"
+                            },
+                            "operation": {
+                              "description": "place、transfer 或 consume。place 用于把 guide 中已有稳定 ID、但尚未进入状态的重要物品首次放入当前客观世界；transfer 用于已经追踪物品的取得、转交或放下；consume 用于消耗。",
+                              "enum": [
+                                "consume"
+                              ],
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "operation",
+                            "item_id",
+                            "character"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "anyOf": [
+                            {
+                              "required": [
+                                "stats"
+                              ]
+                            },
+                            {
+                              "required": [
+                                "conditions"
+                              ]
+                            },
+                            {
+                              "required": [
+                                "notes"
+                              ]
+                            }
+                          ],
+                          "properties": {
+                            "character": {
+                              "description": "当前会话中的精确角色名。",
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "conditions": {
+                              "additionalProperties": false,
+                              "description": "机械状态 add/remove 差量。",
+                              "minProperties": 1,
+                              "properties": {
+                                "add": {
+                                  "items": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "type": "array",
+                                  "uniqueItems": true
+                                },
+                                "remove": {
+                                  "items": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "type": "array",
+                                  "uniqueItems": true
+                                }
+                              },
+                              "type": "object"
+                            },
+                            "kind": {
+                              "description": "固定为 mechanical_change。",
+                              "enum": [
+                                "mechanical_change"
+                              ],
+                              "type": "string"
+                            },
+                            "notes": {
+                              "additionalProperties": false,
+                              "description": "机械备注 add/remove 差量。",
+                              "minProperties": 1,
+                              "properties": {
+                                "add": {
+                                  "items": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "type": "array",
+                                  "uniqueItems": true
+                                },
+                                "remove": {
+                                  "items": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "type": "array",
+                                  "uniqueItems": true
+                                }
+                              },
+                              "type": "object"
+                            },
+                            "stats": {
+                              "additionalProperties": false,
+                              "description": "hp/san/mp/luck 到新当前整数值的部分对象。",
+                              "minProperties": 1,
+                              "properties": {
+                                "hp": {
+                                  "type": "integer"
+                                },
+                                "luck": {
+                                  "type": "integer"
+                                },
+                                "mp": {
+                                  "type": "integer"
+                                },
+                                "san": {
+                                  "type": "integer"
+                                }
+                              },
+                              "type": "object"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "character"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "minProperties": 3,
+                          "properties": {
+                            "kind": {
+                              "description": "固定为 scene_record_change。",
+                              "enum": [
+                                "scene_record_change"
+                              ],
+                              "type": "string"
+                            },
+                            "npc_ids": {
+                              "additionalProperties": false,
+                              "description": "NPC 稳定 ID 的 add/remove 差量。",
+                              "minProperties": 1,
+                              "properties": {
+                                "add": {
+                                  "items": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "type": "array",
+                                  "uniqueItems": true
+                                },
+                                "remove": {
+                                  "items": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "type": "array",
+                                  "uniqueItems": true
+                                }
+                              },
+                              "type": "object"
+                            },
+                            "phase": {
+                              "description": "新的 exploration/combat/sanity/chase/healing/endgame 阶段。",
+                              "enum": [
+                                "exploration",
+                                "combat",
+                                "sanity",
+                                "chase",
+                                "healing",
+                                "endgame"
+                              ],
+                              "type": "string"
+                            },
+                            "rule_bundle_ids": {
+                              "additionalProperties": false,
+                              "description": "场景稳定规则包 ID 的 add/remove 差量。",
+                              "minProperties": 1,
+                              "properties": {
+                                "add": {
+                                  "items": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "type": "array",
+                                  "uniqueItems": true
+                                },
+                                "remove": {
+                                  "items": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "type": "array",
+                                  "uniqueItems": true
+                                }
+                              },
+                              "type": "object"
+                            },
+                            "scene_id": {
+                              "description": "已允许场景的 guide ID。",
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "summary": {
+                              "description": "该场景新的唯一当前摘要。",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "scene_id"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "can_act": {
+                              "description": "角色目前能否进入行动门。",
+                              "type": "boolean"
+                            },
+                            "character": {
+                              "description": "当前会话中的精确角色名。",
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "kind": {
+                              "description": "固定为 eligibility_change。",
+                              "enum": [
+                                "eligibility_change"
+                              ],
+                              "type": "string"
+                            },
+                            "reason": {
+                              "description": "不能行动的机械原因；能行动时可为空。",
+                              "type": "string"
+                            },
+                            "restore_at_tick": {
+                              "description": "自动恢复的全局 tick；null 表示不自动恢复。",
+                              "type": [
+                                "integer",
+                                "null"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "character",
+                            "can_act"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "countdown_id": {
+                              "description": "稳定倒计时 ID。",
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "kind": {
+                              "description": "固定为 clock_change。",
+                              "enum": [
+                                "clock_change"
+                              ],
+                              "type": "string"
+                            },
+                            "operation": {
+                              "description": "set 建立/替换；remove 删除。",
+                              "enum": [
+                                "set"
+                              ],
+                              "type": "string"
+                            },
+                            "remaining_ticks": {
+                              "description": "set 时的正整数剩余时间片。",
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "scope": {
+                              "description": "set 时的 global/characters/scenes 结构范围。",
+                              "oneOf": [
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "type": {
+                                      "enum": [
+                                        "global"
+                                      ],
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "type"
+                                  ],
+                                  "type": "object"
+                                },
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "ids": {
+                                      "items": {
+                                        "description": "当前会话中的精确角色名。",
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      "minItems": 1,
+                                      "type": "array",
+                                      "uniqueItems": true
+                                    },
+                                    "type": {
+                                      "enum": [
+                                        "characters"
+                                      ],
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "type",
+                                    "ids"
+                                  ],
+                                  "type": "object"
+                                },
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "ids": {
+                                      "items": {
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      "minItems": 1,
+                                      "type": "array",
+                                      "uniqueItems": true
+                                    },
+                                    "type": {
+                                      "enum": [
+                                        "scenes"
+                                      ],
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "type",
+                                    "ids"
+                                  ],
+                                  "type": "object"
+                                }
+                              ]
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "operation",
+                            "countdown_id",
+                            "remaining_ticks",
+                            "scope"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "countdown_id": {
+                              "description": "稳定倒计时 ID。",
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "kind": {
+                              "description": "固定为 clock_change。",
+                              "enum": [
+                                "clock_change"
+                              ],
+                              "type": "string"
+                            },
+                            "operation": {
+                              "description": "set 建立/替换；remove 删除。",
+                              "enum": [
+                                "remove"
+                              ],
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "operation",
+                            "countdown_id"
+                          ],
+                          "type": "object"
+                        }
+                      ]
+                    },
+                    "trigger": {
+                      "description": "action 表示该角色声明中不依赖骰点的确定性持久变化；check_stake 表示只在指定检定实际采用该 stake 时发生。任何场景内位置变化都必须用 whereabouts_change/repositioned 绑定，不能只写进 outcome。travel 的 arrived/blocked/traveling 不得在这里提前声明，必须等待目的地上下文并从 resolution form 的 required_effect_slots 选择。",
+                      "oneOf": [
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "character": {
+                              "description": "当前会话中的精确角色名。",
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "kind": {
+                              "enum": [
+                                "action"
+                              ],
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "character"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "check_id": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "kind": {
+                              "enum": [
+                                "check_stake"
+                              ],
+                              "type": "string"
+                            },
+                            "stake": {
+                              "enum": [
+                                "success",
+                                "failure",
+                                "fumble"
+                              ],
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "check_id",
+                            "stake"
+                          ],
+                          "type": "object"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "trigger",
+                    "effect"
+                  ],
+                  "type": "object"
+                },
+                "minItems": 1,
+                "type": "array"
+              },
+              "gate_id": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "operation": {
+                "enum": [
+                  "continue"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "operation",
+              "gate_id",
+              "actions"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "answers": {
+                "additionalProperties": false,
+                "properties": {
+                  "action_outcomes": {
+                    "additionalProperties": {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "minProperties": 1,
+                    "type": "object"
+                  },
+                  "effects": {
+                    "description": "必填数组；必须保留表单预填的 locked_effects。只有模板本身为空且没有其他状态变化时发送 []；这是空可选字段省略规则的唯一数组例外。",
+                    "items": {
+                      "oneOf": [
+                        {
+                          "additionalProperties": false,
+                          "description": "仅记录真正影响行动可能性的非骰裁定。普通确定性行动、仅仅没有掷骰、或重复检定结果都不得使用。",
+                          "properties": {
+                            "ability": {
+                              "additionalProperties": false,
+                              "description": "只有实际使用角色能力但未掷骰时才填写的能力对象。",
+                              "properties": {
+                                "name": {
+                                  "minLength": 1,
+                                  "type": "string"
+                                },
+                                "value": {
+                                  "type": "integer"
+                                }
+                              },
+                              "required": [
+                                "name"
+                              ],
+                              "type": "object"
+                            },
+                            "basis": {
+                              "description": "已加载场景事实、持有物、状态或能力依据。",
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "character": {
+                              "description": "当前会话中的精确角色名。",
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "kind": {
+                              "description": "固定为 keeper_ruling。",
+                              "enum": [
+                                "keeper_ruling"
+                              ],
+                              "type": "string"
+                            },
+                            "result": {
+                              "description": "该依据导致的确定裁定结果。",
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "character",
+                            "basis",
+                            "result"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "character": {
+                              "description": "当前会话中的精确角色名。",
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "kind": {
+                              "description": "固定为 whereabouts_change。",
+                              "enum": [
+                                "whereabouts_change"
+                              ],
+                              "type": "string"
+                            },
+                            "position_note": {
+                              "description": "结算后的纯空间锚点，只回答角色在哪里；不得写门锁、照明、损坏或 NPC 状态。可变环境状态只用 world_fact_change。",
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "scene_id": {
+                              "description": "arrived 时等于 action.travel.to；repositioned 时必须等于角色当前锚定场景。",
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "status": {
+                              "description": "互斥结果 arrived、blocked、traveling 或 repositioned。",
+                              "enum": [
+                                "arrived"
+                              ],
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "character",
+                            "status",
+                            "scene_id",
+                            "position_note"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "basis": {
+                              "description": "blocked 时角色为何没有改变锚定场景。",
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "character": {
+                              "description": "当前会话中的精确角色名。",
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "kind": {
+                              "description": "固定为 whereabouts_change。",
+                              "enum": [
+                                "whereabouts_change"
+                              ],
+                              "type": "string"
+                            },
+                            "position_note": {
+                              "description": "结算后的纯空间锚点，只回答角色在哪里；不得写门锁、照明、损坏或 NPC 状态。可变环境状态只用 world_fact_change。",
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "status": {
+                              "description": "互斥结果 arrived、blocked、traveling 或 repositioned。",
+                              "enum": [
+                                "blocked"
+                              ],
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "character",
+                            "status",
+                            "position_note",
+                            "basis"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "character": {
+                              "description": "当前会话中的精确角色名。",
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "destination_scene_id": {
+                              "description": "traveling 时必须等于 action.travel.to。",
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "kind": {
+                              "description": "固定为 whereabouts_change。",
+                              "enum": [
+                                "whereabouts_change"
+                              ],
+                              "type": "string"
+                            },
+                            "position_note": {
+                              "description": "结算后的纯空间锚点，只回答角色在哪里；不得写门锁、照明、损坏或 NPC 状态。可变环境状态只用 world_fact_change。",
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "status": {
+                              "description": "互斥结果 arrived、blocked、traveling 或 repositioned。",
+                              "enum": [
+                                "traveling"
+                              ],
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "character",
+                            "status",
+                            "destination_scene_id",
+                            "position_note"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "character": {
+                              "description": "当前会话中的精确角色名。",
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "kind": {
+                              "description": "固定为 whereabouts_change。",
+                              "enum": [
+                                "whereabouts_change"
+                              ],
+                              "type": "string"
+                            },
+                            "position_note": {
+                              "description": "结算后的纯空间锚点，只回答角色在哪里；不得写门锁、照明、损坏或 NPC 状态。可变环境状态只用 world_fact_change。",
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "scene_id": {
+                              "description": "arrived 时等于 action.travel.to；repositioned 时必须等于角色当前锚定场景。",
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "status": {
+                              "description": "互斥结果 arrived、blocked、traveling 或 repositioned。",
+                              "enum": [
+                                "repositioned"
+                              ],
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "character",
+                            "status",
+                            "scene_id",
+                            "position_note"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "allOf": [
+                            {
+                              "if": {
+                                "properties": {
+                                  "operation": {
+                                    "const": "upsert"
+                                  }
+                                }
+                              },
+                              "then": {
+                                "required": [
+                                  "statement",
+                                  "disclosure"
+                                ]
+                              }
+                            }
+                          ],
+                          "properties": {
+                            "disclosure": {
+                              "description": "精确玩家知情范围对象。",
+                              "oneOf": [
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "scope": {
+                                      "enum": [
+                                        "keeper_only"
+                                      ],
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "scope"
+                                  ],
+                                  "type": "object"
+                                },
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "scope": {
+                                      "enum": [
+                                        "all_characters"
+                                      ],
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "scope"
+                                  ],
+                                  "type": "object"
+                                },
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "character_ids": {
+                                      "items": {
+                                        "description": "当前会话中的精确角色名。",
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      "minItems": 1,
+                                      "type": "array",
+                                      "uniqueItems": true
+                                    },
+                                    "scope": {
+                                      "enum": [
+                                        "characters"
+                                      ],
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "scope",
+                                    "character_ids"
+                                  ],
+                                  "type": "object"
+                                }
+                              ]
+                            },
+                            "fact_id": {
+                              "description": "稳定客观事实 ID。",
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "kind": {
+                              "description": "固定为 world_fact_change。",
+                              "enum": [
+                                "world_fact_change"
+                              ],
+                              "type": "string"
+                            },
+                            "operation": {
+                              "description": "upsert 建立/替换；remove 删除。",
+                              "enum": [
+                                "upsert",
+                                "remove"
+                              ],
+                              "type": "string"
+                            },
+                            "statement": {
+                              "description": "upsert 时的完整客观陈述；门锁、照明、损坏等可变环境状态只写在这里，不复制进 position_note。",
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "subject_refs": {
+                              "description": "事实涉及的结构引用数组。",
+                              "items": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "id": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "type": {
+                                    "enum": [
+                                      "character",
+                                      "npc",
+                                      "scene",
+                                      "item",
+                                      "fact",
+                                      "thread"
+                                    ],
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "type",
+                                  "id"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "operation",
+                            "fact_id"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "allOf": [
+                            {
+                              "if": {
+                                "properties": {
+                                  "operation": {
+                                    "const": "upsert"
+                                  }
+                                }
+                              },
+                              "then": {
+                                "required": [
+                                  "statement",
+                                  "stance"
+                                ]
+                              }
+                            }
+                          ],
+                          "properties": {
+                            "belief_id": {
+                              "description": "该角色认知空间内的稳定 ID。",
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "character": {
+                              "description": "当前会话中的精确角色名。",
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "kind": {
+                              "description": "固定为 character_belief_change。",
+                              "enum": [
+                                "character_belief_change"
+                              ],
+                              "type": "string"
+                            },
+                            "operation": {
+                              "description": "upsert 建立/替换；remove 删除。",
+                              "enum": [
+                                "upsert",
+                                "remove"
+                              ],
+                              "type": "string"
+                            },
+                            "stance": {
+                              "description": "believes、suspects 或 rejects。",
+                              "enum": [
+                                "believes",
+                                "suspects",
+                                "rejects"
+                              ],
+                              "type": "string"
+                            },
+                            "statement": {
+                              "description": "upsert 时角色持有的命题。",
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "operation",
+                            "character",
+                            "belief_id"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "allOf": [
+                            {
+                              "if": {
+                                "properties": {
+                                  "operation": {
+                                    "const": "upsert"
+                                  }
+                                }
+                              },
+                              "then": {
+                                "required": [
+                                  "from_ref",
+                                  "to_ref",
+                                  "relationship_kind",
+                                  "description"
+                                ]
+                              }
+                            }
+                          ],
+                          "properties": {
+                            "description": {
+                              "description": "当前关系的剧情描述。",
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "from_ref": {
+                              "additionalProperties": false,
+                              "description": "有方向关系的发出方结构引用。",
+                              "properties": {
+                                "id": {
+                                  "minLength": 1,
+                                  "type": "string"
+                                },
+                                "type": {
+                                  "enum": [
+                                    "character",
+                                    "npc",
+                                    "scene",
+                                    "item",
+                                    "fact",
+                                    "thread"
+                                  ],
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "type",
+                                "id"
+                              ],
+                              "type": "object"
+                            },
+                            "kind": {
+                              "description": "固定为 relationship_change。",
+                              "enum": [
+                                "relationship_change"
+                              ],
+                              "type": "string"
+                            },
+                            "operation": {
+                              "description": "upsert 建立/替换；remove 删除。",
+                              "enum": [
+                                "upsert",
+                                "remove"
+                              ],
+                              "type": "string"
+                            },
+                            "relationship_id": {
+                              "description": "稳定关系 ID。",
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "relationship_kind": {
+                              "description": "关系类别；写入状态后字段名为 kind。",
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "to_ref": {
+                              "additionalProperties": false,
+                              "description": "有方向关系的指向方结构引用。",
+                              "properties": {
+                                "id": {
+                                  "minLength": 1,
+                                  "type": "string"
+                                },
+                                "type": {
+                                  "enum": [
+                                    "character",
+                                    "npc",
+                                    "scene",
+                                    "item",
+                                    "fact",
+                                    "thread"
+                                  ],
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "type",
+                                "id"
+                              ],
+                              "type": "object"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "operation",
+                            "relationship_id"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "allOf": [
+                            {
+                              "if": {
+                                "properties": {
+                                  "operation": {
+                                    "const": "upsert"
+                                  }
+                                }
+                              },
+                              "then": {
+                                "required": [
+                                  "summary"
+                                ]
+                              }
+                            }
+                          ],
+                          "properties": {
+                            "kind": {
+                              "description": "固定为 story_thread_change。",
+                              "enum": [
+                                "story_thread_change"
+                              ],
+                              "type": "string"
+                            },
+                            "operation": {
+                              "description": "upsert 新增/更新；remove 表示该问题不再开放。",
+                              "enum": [
+                                "upsert",
+                                "remove"
+                              ],
+                              "type": "string"
+                            },
+                            "related_refs": {
+                              "description": "相关结构引用数组。",
+                              "items": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "id": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "type": {
+                                    "enum": [
+                                      "character",
+                                      "npc",
+                                      "scene",
+                                      "item",
+                                      "fact",
+                                      "thread"
+                                    ],
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "type",
+                                  "id"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "summary": {
+                              "description": "upsert 时未决问题的当前描述。",
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "thread_id": {
+                              "description": "稳定剧情线 ID。",
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "operation",
+                            "thread_id"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "holder": {
+                              "additionalProperties": false,
+                              "description": "place/transfer 后唯一当前持有位置。仅发现时 holder 是场景；若首次纳入追踪的同一行动也明确取得，place 可直接以该角色为 holder。",
+                              "properties": {
+                                "id": {
+                                  "minLength": 1,
+                                  "type": "string"
+                                },
+                                "type": {
+                                  "enum": [
+                                    "character",
+                                    "scene"
+                                  ],
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "type",
+                                "id"
+                              ],
+                              "type": "object"
+                            },
+                            "item_id": {
+                              "description": "重要物品稳定 ID。",
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "kind": {
+                              "description": "固定为 item_placement_change。",
+                              "enum": [
+                                "item_placement_change"
+                              ],
+                              "type": "string"
+                            },
+                            "label": {
+                              "description": "首次 place 时的玩家可见物品名。",
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "operation": {
+                              "description": "place、transfer 或 consume。place 用于把 guide 中已有稳定 ID、但尚未进入状态的重要物品首次放入当前客观世界；transfer 用于已经追踪物品的取得、转交或放下；consume 用于消耗。",
+                              "enum": [
+                                "place",
+                                "transfer"
+                              ],
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "operation",
+                            "item_id",
+                            "holder"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "character": {
+                              "description": "当前会话中的精确角色名。",
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "item_id": {
+                              "description": "重要物品稳定 ID。",
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "kind": {
+                              "description": "固定为 item_placement_change。",
+                              "enum": [
+                                "item_placement_change"
+                              ],
+                              "type": "string"
+                            },
+                            "operation": {
+                              "description": "place、transfer 或 consume。place 用于把 guide 中已有稳定 ID、但尚未进入状态的重要物品首次放入当前客观世界；transfer 用于已经追踪物品的取得、转交或放下；consume 用于消耗。",
                               "enum": [
                                 "consume"
                               ],
@@ -2490,6 +4978,12 @@
                               "type": "array",
                               "uniqueItems": true
                             },
+                            "lead_in": {
+                              "description": "可选的瞬时感官或动作衔接，只在确有内容时填写；不得复述 action_outcomes，也不得引入持久损坏、取得、位置、事实或机械变化。最终结果由引擎唯一追加。",
+                              "maxLength": 500,
+                              "minLength": 1,
+                              "type": "string"
+                            },
                             "scope": {
                               "oneOf": [
                                 {
@@ -2538,17 +5032,11 @@
                                   "type": "object"
                                 }
                               ]
-                            },
-                            "text": {
-                              "description": "本场景或旅途分组的最终玩家可见正文；必须逐字包含冻结检定结果。只能增加不改变未来状态的瞬时感官修辞；任何永久损坏、取得、位置或世界变化必须先出现在 action_outcomes 与对应 effect 中。",
-                              "minLength": 1,
-                              "type": "string"
                             }
                           },
                           "required": [
                             "scope",
-                            "characters",
-                            "text"
+                            "characters"
                           ],
                           "type": "object"
                         },
@@ -2621,7 +5109,7 @@
                 "type": "object"
               },
               "effects": {
-                "description": "必填数组；没有状态变化时明确发送 []。这是空可选字段省略规则的唯一数组例外。",
+                "description": "必填数组；必须保留表单预填的 locked_effects。只有模板本身为空且没有其他状态变化时发送 []；这是空可选字段省略规则的唯一数组例外。",
                 "items": {
                   "oneOf": [
                     {
@@ -2692,7 +5180,7 @@
                           "type": "string"
                         },
                         "position_note": {
-                          "description": "结算后的精确叙事位置。",
+                          "description": "结算后的纯空间锚点，只回答角色在哪里；不得写门锁、照明、损坏或 NPC 状态。可变环境状态只用 world_fact_change。",
                           "minLength": 1,
                           "type": "string"
                         },
@@ -2739,7 +5227,7 @@
                           "type": "string"
                         },
                         "position_note": {
-                          "description": "结算后的精确叙事位置。",
+                          "description": "结算后的纯空间锚点，只回答角色在哪里；不得写门锁、照明、损坏或 NPC 状态。可变环境状态只用 world_fact_change。",
                           "minLength": 1,
                           "type": "string"
                         },
@@ -2781,7 +5269,7 @@
                           "type": "string"
                         },
                         "position_note": {
-                          "description": "结算后的精确叙事位置。",
+                          "description": "结算后的纯空间锚点，只回答角色在哪里；不得写门锁、照明、损坏或 NPC 状态。可变环境状态只用 world_fact_change。",
                           "minLength": 1,
                           "type": "string"
                         },
@@ -2818,7 +5306,7 @@
                           "type": "string"
                         },
                         "position_note": {
-                          "description": "结算后的精确叙事位置。",
+                          "description": "结算后的纯空间锚点，只回答角色在哪里；不得写门锁、照明、损坏或 NPC 状态。可变环境状态只用 world_fact_change。",
                           "minLength": 1,
                           "type": "string"
                         },
@@ -2946,7 +5434,7 @@
                           "type": "string"
                         },
                         "statement": {
-                          "description": "upsert 时的完整客观陈述。",
+                          "description": "upsert 时的完整客观陈述；门锁、照明、损坏等可变环境状态只写在这里，不复制进 position_note。",
                           "minLength": 1,
                           "type": "string"
                         },
@@ -3253,7 +5741,7 @@
                       "properties": {
                         "holder": {
                           "additionalProperties": false,
-                          "description": "place/transfer 后唯一持有位置。",
+                          "description": "place/transfer 后唯一当前持有位置。仅发现时 holder 是场景；若首次纳入追踪的同一行动也明确取得，place 可直接以该角色为 holder。",
                           "properties": {
                             "id": {
                               "minLength": 1,
@@ -3291,7 +5779,7 @@
                           "type": "string"
                         },
                         "operation": {
-                          "description": "place、transfer 或 consume。",
+                          "description": "place、transfer 或 consume。place 用于把 guide 中已有稳定 ID、但尚未进入状态的重要物品首次放入当前客观世界；transfer 用于已经追踪物品的取得、转交或放下；consume 用于消耗。",
                           "enum": [
                             "place",
                             "transfer"
@@ -3328,7 +5816,7 @@
                           "type": "string"
                         },
                         "operation": {
-                          "description": "place、transfer 或 consume。",
+                          "description": "place、transfer 或 consume。place 用于把 guide 中已有稳定 ID、但尚未进入状态的重要物品首次放入当前客观世界；transfer 用于已经追踪物品的取得、转交或放下；consume 用于消耗。",
                           "enum": [
                             "consume"
                           ],
@@ -3734,6 +6222,12 @@
                           "type": "array",
                           "uniqueItems": true
                         },
+                        "lead_in": {
+                          "description": "可选的瞬时感官或动作衔接，只在确有内容时填写；不得复述 action_outcomes，也不得引入持久损坏、取得、位置、事实或机械变化。最终结果由引擎唯一追加。",
+                          "maxLength": 500,
+                          "minLength": 1,
+                          "type": "string"
+                        },
                         "scope": {
                           "oneOf": [
                             {
@@ -3782,17 +6276,11 @@
                               "type": "object"
                             }
                           ]
-                        },
-                        "text": {
-                          "description": "本场景或旅途分组的最终玩家可见正文；必须逐字包含冻结检定结果。只能增加不改变未来状态的瞬时感官修辞；任何永久损坏、取得、位置或世界变化必须先出现在 action_outcomes 与对应 effect 中。",
-                          "minLength": 1,
-                          "type": "string"
                         }
                       },
                       "required": [
                         "scope",
-                        "characters",
-                        "text"
+                        "characters"
                       ],
                       "type": "object"
                     },
@@ -3823,6 +6311,7 @@
             "type": "object"
           },
           "checks": {},
+          "effect_commitments": {},
           "events": {
             "description": "可选字段；仅在至少有一项时发送。没有内容时必须完全省略该字段，不得发送空数组 []。 只用于确实存在且具有结构化影响范围的剧情事件；不得用于包装互不依赖的角色行动。",
             "items": {

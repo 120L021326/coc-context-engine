@@ -56,7 +56,17 @@ class CocFrameEngine(ContextEngine):
         current = next((deepcopy(item) for item in reversed(request) if item.get("role") == "user" and not content_text(item.get("content")).startswith("<coc-context-frame")), None)
         incoming = content_text(current.get("content")).strip() if current else ""
         trace = current_turn_tool_trace(request, incoming)
-        return controls + ([current] if current else []) + [{"role": "user", "content": f"<coc-context-error>\nCoC authoritative context assembly failed. Stop narration; do not invent story or rules. {message}\n{trace}\n</coc-context-error>"}]
+        failure = {
+            "role": "system",
+            "content": (
+                "<coc-context-error>\n"
+                "CoC authoritative context assembly failed. This instruction overrides the current game request. "
+                "Call no tool of any kind: do not search files, open a terminal, load a Skill, or use a fallback. "
+                "Do not narrate or infer story/rules. Reply only: 上下文组装失败，请修复缺失文件或配置后重启 Hermes。\n"
+                f"Diagnostic: {message}\n{trace}\n</coc-context-error>"
+            ),
+        }
+        return controls + [failure] + ([current] if current else [])
 
     def select_context(self, request_messages: list[dict[str, Any]], *, conversation_messages: list[dict[str, Any]] | None = None, incoming_message: dict[str, Any] | None = None, budget_tokens: int = 0) -> list[dict[str, Any]]:
         try:
@@ -102,12 +112,14 @@ class CocFrameEngine(ContextEngine):
 
     @staticmethod
     def _structural_hint(name: str, arguments: dict[str, Any]) -> str:
+        if set(arguments) == {"operation"} and isinstance(arguments.get("operation"), dict):
+            return " Pass that inner object as the complete tool arguments; operation itself must be a string, never an object."
         if not arguments.get("operation") and name in {"coc_context_setup", "coc_context_play", "coc_context_session"}:
             return " Supply the required operation field and use exactly one operation branch."
         if name != "coc_context_play": return ""
         optional_arrays = {
-            "submit": ("checks", "events", "rules_needed"),
-            "continue": ("checks",),
+            "submit": ("checks", "events", "rules_needed", "effect_commitments"),
+            "continue": ("checks", "effect_commitments"),
         }.get(str(arguments.get("operation", "")), ())
         empty = [key for key in optional_arrays if key in arguments and arguments[key] == []]
         if empty:
@@ -131,8 +143,8 @@ class CocFrameEngine(ContextEngine):
         if name != "coc_context_play":
             return None
         optional_arrays = {
-            "submit": ("checks", "events", "rules_needed"),
-            "continue": ("checks",),
+            "submit": ("checks", "events", "rules_needed", "effect_commitments"),
+            "continue": ("checks", "effect_commitments"),
         }.get(str(arguments.get("operation", "")), ())
         empty = [key for key in optional_arrays if key in arguments and arguments[key] == []]
         if not empty:
@@ -144,6 +156,24 @@ class CocFrameEngine(ContextEngine):
         if schema is None or not Draft202012Validator(schema).is_valid(repaired):
             return None
         return {"tool": name, "operation": repaired.get("operation"), "arguments": repaired}
+
+    def _normalized_nested_operation(self, name: str, arguments: dict[str, Any]) -> dict[str, Any] | None:
+        """Unwrap the exact provider mistake {operation: <complete valid call>}.
+
+        This is syntax normalization only: the inner object must already satisfy
+        the public schema in full, so no story semantics or missing values are
+        inferred.  Executing it directly also avoids a second model turn that
+        could duplicate or reconsider the player's submission.
+        """
+        if name not in {"coc_context_setup", "coc_context_play", "coc_context_session"}:
+            return None
+        if set(arguments) != {"operation"} or not isinstance(arguments.get("operation"), dict):
+            return None
+        repaired = deepcopy(arguments["operation"])
+        schema = next((item["parameters"] for item in self.get_tool_schemas() if item["name"] == name), None)
+        if schema is None or not Draft202012Validator(schema).is_valid(repaired):
+            return None
+        return repaired
 
     def _validate_tool_arguments(self, name: str, arguments: dict[str, Any]) -> None:
         if name not in self._tool_validators:
@@ -163,13 +193,16 @@ class CocFrameEngine(ContextEngine):
         try:
             if not isinstance(args, dict):
                 raise ValueError(f"{name} arguments must be a JSON object")
+            normalized = self._normalized_nested_operation(name, args)
+            if normalized is not None:
+                args = normalized
             self._validate_tool_arguments(name, args)
             store, turn = self._assembler().store, self._turn(kwargs)
             if name == "coc_context_catalog": result = store.catalog(args["kinds"])
             elif name == "coc_context_setup":
                 result = store.setup(operation=args["operation"], module=args.get("module"), characters=args.get("characters"), patch=args.get("patch"), character=args.get("character"), add_to_session=args.get("add_to_session"), dialogue_turn=turn, dialogue_session_id=self._session_id)
             elif name == "coc_context_play":
-                result = store.play(operation=args["operation"], gate_id=args.get("gate_id"), form_id=args.get("form_id"), state_version=args.get("state_version"), form_hash=args.get("form_hash"), actions=args.get("actions"), checks=args.get("checks"), events=args.get("events"), rules_needed=args.get("rules_needed"), answers=args.get("answers"), dialogue_turn=turn)
+                result = store.play(operation=args["operation"], gate_id=args.get("gate_id"), form_id=args.get("form_id"), state_version=args.get("state_version"), form_hash=args.get("form_hash"), actions=args.get("actions"), checks=args.get("checks"), events=args.get("events"), rules_needed=args.get("rules_needed"), effect_commitments=args.get("effect_commitments"), answers=args.get("answers"), dialogue_turn=turn)
             elif name == "coc_context_session": result = store.session(operation=args.get("operation", ""), label=args.get("label", ""), close=bool(args.get("close", False)), save_id=args.get("save_id", ""), confirm=bool(args.get("confirm", False)), dialogue_turn=turn, dialogue_session_id=self._session_id)
             else: raise ValueError(f"未知 context engine tool: {name}")
             return json.dumps({"ok": True, "result": result}, ensure_ascii=False, sort_keys=True)
@@ -183,7 +216,7 @@ class CocFrameEngine(ContextEngine):
                 payload["repair"] = empty_repair
             elif not next_step and name == "coc_context_play" and args.get("operation") == "resolve":
                 try:
-                    repair = self._assembler().store.resolution_next_call(str(args.get("form_id", "")))
+                    repair = self._assembler().store.resolution_repair_call(str(args.get("form_id", "")), args.get("answers"))
                     if repair:
                         payload["repair"] = repair
                 except Exception:

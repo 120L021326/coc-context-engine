@@ -218,16 +218,17 @@ class WorldState:
             "countdowns": _records(clock.get("countdowns")),
         }
         gates = _records(self.pending_action_gates)
-        gate_fields = {"status", "clock_scope", "required_characters", "actions_by_character", "checks_by_id", "events", "scene_ids", "rule_bundle_ids", "resolution_form"}
+        gate_fields = {"status", "clock_scope", "required_characters", "actions_by_character", "checks_by_id", "events", "scene_ids", "rule_bundle_ids", "effect_commitments", "resolution_form"}
         action_fields = {"character", "kind", "intent", "spoken", "travel"}
         # Legacy fields are accepted only so unfinished forms can load and be
-        # deterministically rebuilt without rerolling. New v5 forms use
-        # locked_check_results plus compact outcome/effect policies.
-        form_fields = {"form_id", "form_contract_version", "state_version", "form_hash", "required_outcomes_for", "required_whereabouts_for", "allowed_characters", "allowed_scene_ids", "allowed_effect_kinds", "allowed_reference_ids", "creatable_reference_types", "applicable_stake_by_check", "locked_action_outcomes", "locked_check_results", "required_effect_slots", "answer_template", "field_help", "effect_policy", "outcome_policy", "instruction"}
+        # deterministically rebuilt without rerolling. New v8 forms use
+        # structured check bases, locked results/effects, and engine-composed narration.
+        form_fields = {"form_id", "form_contract_version", "state_version", "form_hash", "required_outcomes_for", "required_whereabouts_for", "allowed_characters", "allowed_scene_ids", "allowed_effect_kinds", "allowed_reference_ids", "creatable_reference_types", "applicable_stake_by_check", "locked_action_outcomes", "locked_check_results", "locked_effects", "required_effect_slots", "answer_template", "field_help", "effect_policy", "outcome_policy", "instruction"}
         for gate_id, gate in gates.items():
             unknown = set(gate).difference(gate_fields)
             if unknown: raise ValueError(f"pending_action_gates.{gate_id} has unknown fields: {', '.join(sorted(unknown))}")
             if gate.get("status") not in {"collecting_actions", "ready_to_resolve"} or gate.get("clock_scope") not in {"local", "global"}: raise ValueError(f"pending_action_gates.{gate_id} has invalid status or clock_scope")
+            gate.setdefault("effect_commitments", [])
             for character, action in (gate.get("actions_by_character") or {}).items():
                 unknown = set(action).difference(action_fields)
                 if unknown: raise ValueError(f"pending_action_gates.{gate_id}.actions_by_character.{character} has unknown fields: {', '.join(sorted(unknown))}")

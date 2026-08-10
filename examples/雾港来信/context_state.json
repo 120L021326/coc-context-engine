@@ -13,18 +13,19 @@
     },
     "scene_records": {
       "01-码头办公室.md": {"status": "active", "phase": "exploration", "npc_ids": [], "summary": "小明留在办公室调查登记簿。", "rule_bundle_ids": []},
-      "02-旧灯塔.md": {"status": "active", "phase": "exploration", "npc_ids": [], "summary": "小红抵达旧灯塔外的上锁入口。", "rule_bundle_ids": []}
+      "02-旧灯塔.md": {"status": "active", "phase": "exploration", "npc_ids": [], "summary": "小红抵达旧灯塔外入口。", "rule_bundle_ids": []}
     },
     "world_facts": {
+      "fact-ledger-missing-page": {"statement": "港务登记簿缺少一页", "subject_refs": [{"type": "scene", "id": "01-码头办公室.md"}], "disclosure": {"scope": "characters", "character_ids": ["小明"]}, "source_event_id": "event-000001"},
       "fact-tower-locked": {"statement": "旧灯塔入口通常上锁", "subject_refs": [{"type": "scene", "id": "02-旧灯塔.md"}], "disclosure": {"scope": "characters", "character_ids": ["小红"]}, "source_event_id": "event-000002"}
     },
     "character_beliefs": {
-      "小明": {"belief-ledger-page": {"statement": "港务登记簿缺少一页", "stance": "believes", "source_event_id": "event-000001"}},
+      "小明": {},
       "小红": {}
     },
     "entity_relationships": {},
     "open_story_threads": {
-      "thread-missing-page": {"summary": "查明登记簿缺页的去向", "related_refs": [{"type": "fact", "id": "fact-tower-locked"}], "source_event_id": "event-000001"}
+      "thread-missing-page": {"summary": "查明登记簿缺页的去向", "related_refs": [{"type": "fact", "id": "fact-ledger-missing-page"}], "source_event_id": "event-000001"}
     },
     "item_placements": {
       "blue-wax-key": {"label": "蓝蜡铜钥匙", "holder": {"type": "character", "id": "小红"}}

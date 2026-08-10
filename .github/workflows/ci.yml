@@ -20,4 +20,18 @@ jobs:
       - run: python -m pip install -r requirements.txt
       - run: python coc/scripts/check_context_contracts.py
       - run: python -m unittest discover -s tests -v
+      - run: python -m compileall -q coc plugins tests
       - run: python coc/scripts/doctor.py
+      - name: PowerShell installer dry run
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\hermes\hermes-agent\plugins\context_engine" | Out-Null
+          .\scripts\install-hermes.ps1 -HermesHome "$env:RUNNER_TEMP\hermes" -DryRun
+      - name: Bash installer dry run
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/hermes/hermes-agent/plugins/context_engine"
+          bash -n scripts/install-hermes.sh
+          bash scripts/install-hermes.sh --hermes-home "$RUNNER_TEMP/hermes" --dry-run

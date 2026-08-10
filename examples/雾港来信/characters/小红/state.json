@@ -1,0 +1,7 @@
+{
+  "schema_version": 5,
+  "name": "小红",
+  "stats": {"hp": 10, "san": 55, "mp": 11, "luck": 60},
+  "conditions": [],
+  "notes": []
+}
