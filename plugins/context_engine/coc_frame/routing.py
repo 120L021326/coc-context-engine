@@ -1,4 +1,4 @@
-"""Rule routing for v4: only model-authored phase/rule state selects bundles."""
+"""Rule routing for v5: only structured scene state and explicit requests."""
 
 from __future__ import annotations
 
@@ -32,9 +32,13 @@ def rule_path(repository_root: Path, bundle: str) -> Path:
 
 def select_rule_bundles(state: ContextState, requested: list[str] | None = None) -> list[str]:
     selected: set[str] = set()
-    for scene in state.scenes.values():
+    if not state.is_active or not state.world:
+        return []
+    for scene in state.world.scene_records.values():
+        if scene.get("status") != "active":
+            continue
         selected.update(PHASE_RULES.get(phase(scene.get("phase", "exploration")), ()))
-        selected.update(scene.get("rules", []))
+        selected.update(scene.get("rule_bundle_ids", []))
     selected.update(requested or [])
     selected.discard("core-check")
     unknown = selected.difference(RULE_FILES)

@@ -1,43 +1,44 @@
 {
-  "schema_version": 4,
-  "module": "雾港来信",
-  "characters": ["小明", "小红"],
-  "locations": {
-    "小明": "01-码头办公室.md",
-    "小红": "02-旧灯塔.md"
-  },
-  "positions": {
-    "小明": "办公室桌边",
-    "小红": "旧灯塔外入口"
-  },
-  "scenes": {
-    "01-码头办公室.md": {"phase": "exploration", "npcs": [], "summary": "小明留在办公室调查登记簿。", "rules": []},
-    "02-旧灯塔.md": {"phase": "exploration", "npcs": [], "summary": "小红抵达旧灯塔外的上锁入口。", "rules": []}
-  },
-  "facts": {
-    "known_clues": ["旧灯塔入口通常上锁"],
-    "unrevealed": ["雾笛管破裂造成怪声"],
-    "pending": []
-  },
-  "knowledge": {
-    "小明": ["港务登记簿缺少一页"],
-    "小红": []
-  },
-  "items": {
-    "blue-wax-key": {"label": "蓝蜡铜钥匙", "holder": {"type": "character", "id": "小红"}}
-  },
-  "character_states": {
-    "小明": {"stats": {"hp": 11, "san": 60, "mp": 12, "luck": 55}, "conditions": [], "notes": []},
-    "小红": {"stats": {"hp": 10, "san": 55, "mp": 11, "luck": 60}, "conditions": [], "notes": []}
-  },
-  "eligibility": {
-    "小明": {"can_act": true, "reason": "", "until_tick": null},
-    "小红": {"can_act": true, "reason": "", "until_tick": null}
-  },
-  "timeline": {"tick": 0, "countdowns": {}},
-  "transits": {},
-  "pending_beats": {},
-  "recent_beats": [],
-  "scene_history": {},
-  "dialogue": {"session_id": "example", "floor_turn": 0, "committed_turn": 3}
+  "schema_version": 5,
+  "state_version": 12,
+  "lifecycle_state": "active",
+  "setup": null,
+  "event_cursor": 3,
+  "world": {
+    "module_id": "雾港来信",
+    "characters": ["小明", "小红"],
+    "character_whereabouts": {
+      "小明": {"status": "at_scene", "scene_id": "01-码头办公室.md", "position_note": "办公室桌边"},
+      "小红": {"status": "at_scene", "scene_id": "02-旧灯塔.md", "position_note": "旧灯塔外入口"}
+    },
+    "scene_records": {
+      "01-码头办公室.md": {"status": "active", "phase": "exploration", "npc_ids": [], "summary": "小明留在办公室调查登记簿。", "rule_bundle_ids": []},
+      "02-旧灯塔.md": {"status": "active", "phase": "exploration", "npc_ids": [], "summary": "小红抵达旧灯塔外的上锁入口。", "rule_bundle_ids": []}
+    },
+    "world_facts": {
+      "fact-tower-locked": {"statement": "旧灯塔入口通常上锁", "subject_refs": [{"type": "scene", "id": "02-旧灯塔.md"}], "visibility": "shared", "source_event_id": "event-000002"}
+    },
+    "character_beliefs": {
+      "小明": {"belief-ledger-page": {"statement": "港务登记簿缺少一页", "stance": "believes", "source_event_id": "event-000001"}},
+      "小红": {}
+    },
+    "entity_relationships": {},
+    "open_story_threads": {
+      "thread-missing-page": {"summary": "查明登记簿缺页的去向", "related_refs": [{"type": "fact", "id": "fact-tower-locked"}], "source_event_id": "event-000001"}
+    },
+    "item_placements": {
+      "blue-wax-key": {"label": "蓝蜡铜钥匙", "holder": {"type": "character", "id": "小红"}}
+    },
+    "character_mechanics": {
+      "小明": {"stats": {"hp": 11, "san": 60, "mp": 12, "luck": 55}, "conditions": [], "notes": []},
+      "小红": {"stats": {"hp": 10, "san": 55, "mp": 11, "luck": 60}, "conditions": [], "notes": []}
+    },
+    "action_eligibility": {
+      "小明": {"can_act": true, "reason": "", "restore_at_tick": null},
+      "小红": {"can_act": true, "reason": "", "restore_at_tick": null}
+    },
+    "global_clock": {"tick": 0, "countdowns": {}},
+    "pending_action_gates": {},
+    "dialogue_cursor": {"session_id": "example", "floor_turn": 0, "committed_turn": 3}
+  }
 }

@@ -1,16 +1,19 @@
-"""CoC Context Engine v4 durable state.
+"""CoC Context Engine v5 state model.
 
-The state contains facts, not adjudication logic.  Narrative feasibility remains
-the Keeper model's responsibility; this module only normalizes durable structure.
+The persisted document is a lifecycle envelope.  Story semantics live in the
+``world`` snapshot; engine history lives in the append-only event ledger.
+The model normalizes structure only and never adjudicates narrative meaning.
 """
 from __future__ import annotations
 
+from copy import deepcopy
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
 
 PHASES = {"exploration", "combat", "sanity", "chase", "healing", "endgame"}
 TIMED_PHASES = {"combat", "chase"}
+LIFECYCLES = {"idle", "preparing", "active"}
 
 
 def unique(values: list[str] | None) -> list[str]:
@@ -24,7 +27,7 @@ def phase(value: str) -> str:
     return result
 
 
-def _mechanical_state(value: Any) -> dict[str, Any]:
+def _mechanics(value: Any) -> dict[str, Any]:
     source = value if isinstance(value, dict) else {}
     stats = source.get("stats") if isinstance(source.get("stats"), dict) else {}
     return {
@@ -34,173 +37,273 @@ def _mechanical_state(value: Any) -> dict[str, Any]:
     }
 
 
-@dataclass
-class ContextState:
-    schema_version: int = 4
-    module: str = ""
-    characters: list[str] = field(default_factory=list)
-    locations: dict[str, str] = field(default_factory=dict)
-    positions: dict[str, str] = field(default_factory=dict)
-    scenes: dict[str, dict[str, Any]] = field(default_factory=dict)
-    facts: dict[str, list[str]] = field(default_factory=lambda: {"known_clues": [], "unrevealed": [], "pending": []})
-    knowledge: dict[str, list[str]] = field(default_factory=dict)
-    items: dict[str, dict[str, Any]] = field(default_factory=dict)
-    character_states: dict[str, dict[str, Any]] = field(default_factory=dict)
-    eligibility: dict[str, dict[str, Any]] = field(default_factory=dict)
-    timeline: dict[str, Any] = field(default_factory=lambda: {"tick": 0, "countdowns": {}})
-    transits: dict[str, dict[str, Any]] = field(default_factory=dict)
-    pending_beats: dict[str, dict[str, Any]] = field(default_factory=dict)
-    recent_beats: list[dict[str, Any]] = field(default_factory=list)
-    scene_history: dict[str, str] = field(default_factory=dict)
-    dialogue: dict[str, Any] = field(default_factory=lambda: {"session_id": "", "floor_turn": 0, "committed_turn": 0})
-
-    @classmethod
-    def from_dict(cls, value: dict[str, Any] | None) -> "ContextState":
-        source = value or {}
-        if source and source.get("schema_version") != 4:
-            raise ValueError("legacy runtime state detected; create a new v4 session from idle")
-        known = {key: source[key] for key in cls.__dataclass_fields__ if key in source}
-        return cls(**known).normalized()
-
-    def normalized(self) -> "ContextState":
-        self.schema_version = 4
-        self.module = str(self.module).strip()
-        self.characters = unique(self.characters)
-
-        locations = self.locations if isinstance(self.locations, dict) else {}
-        self.locations = {name: str(locations.get(name, "")).strip() for name in self.characters if str(locations.get(name, "")).strip()}
-        missing_locations = set(self.characters).difference(self.locations)
-        if missing_locations:
-            raise ValueError("every character requires one anchored location: " + ", ".join(sorted(missing_locations)))
-        positions = self.positions if isinstance(self.positions, dict) else {}
-        self.positions = {name: str(positions.get(name, "")).strip() or "场景内（未细分）" for name in self.characters}
-
-        transits = self.transits if isinstance(self.transits, dict) else {}
-        self.transits = {
-            name: {
-                "from": self.locations.get(name, ""),
-                "to": str(value.get("to", "")).strip(),
-                "progress": max(0, int(value.get("progress", 0) or 0)),
-                "required": max(1, int(value.get("required", 1) or 1)),
-            }
-            for name, value in transits.items()
-            if name in self.characters and isinstance(value, dict) and str(value.get("to", "")).strip()
-        }
-        if any(value["progress"] >= value["required"] for value in self.transits.values()):
-            raise ValueError("a transit progress must remain below its required ticks")
-
-        scenes = self.scenes if isinstance(self.scenes, dict) else {}
-        loaded = set(self.locations.values()) | {value["to"] for value in self.transits.values()}
-        self.scenes = {}
-        for name in sorted({item for item in loaded if item}, key=str.casefold):
-            value = scenes.get(name, {}) if isinstance(scenes.get(name, {}), dict) else {}
-            self.scenes[name] = {
-                "phase": phase(value.get("phase", "exploration")),
-                "npcs": unique(value.get("npcs", [])),
-                "summary": str(value.get("summary", "")).strip(),
-                "rules": unique(value.get("rules", [])),
-            }
-
-        facts = self.facts if isinstance(self.facts, dict) else {}
-        self.facts = {key: unique(facts.get(key, [])) for key in ("known_clues", "unrevealed", "pending")}
-        knowledge = self.knowledge if isinstance(self.knowledge, dict) else {}
-        self.knowledge = {name: unique(knowledge.get(name, [])) for name in self.characters}
-
-        raw_items = self.items if isinstance(self.items, dict) else {}
-        self.items = {}
-        for item_id, value in raw_items.items():
-            if not isinstance(value, dict):
-                continue
-            holder = value.get("holder") if isinstance(value.get("holder"), dict) else {}
-            holder_type, holder_id = str(holder.get("type", "")), str(holder.get("id", "")).strip()
-            if holder_type not in {"character", "scene"} or not holder_id:
-                continue
-            if holder_type == "character" and holder_id not in self.characters:
-                raise ValueError(f"item {item_id} has an unknown character holder")
-            self.items[str(item_id)] = {"label": str(value.get("label", item_id)).strip(), "holder": {"type": holder_type, "id": holder_id}}
-
-        raw_states = self.character_states if isinstance(self.character_states, dict) else {}
-        self.character_states = {name: _mechanical_state(raw_states.get(name)) for name in self.characters}
-        raw_eligibility = self.eligibility if isinstance(self.eligibility, dict) else {}
-        self.eligibility = {
-            name: {
-                "can_act": bool((raw_eligibility.get(name) or {}).get("can_act", True)),
-                "reason": str((raw_eligibility.get(name) or {}).get("reason", "")).strip(),
-                "until_tick": (raw_eligibility.get(name) or {}).get("until_tick"),
-            }
-            for name in self.characters
-        }
-        timeline = self.timeline if isinstance(self.timeline, dict) else {}
-        self.timeline = {
-            "tick": max(0, int(timeline.get("tick", 0) or 0)),
-            "countdowns": dict(timeline.get("countdowns", {})) if isinstance(timeline.get("countdowns"), dict) else {},
-        }
-        self.pending_beats = {str(key): dict(value) for key, value in (self.pending_beats or {}).items() if isinstance(value, dict)}
-        self.recent_beats = [dict(value) for value in (self.recent_beats or []) if isinstance(value, dict)][-8:]
-        self.scene_history = {str(key): str(value) for key, value in (self.scene_history or {}).items() if str(key).strip() and str(value).strip()}
-        dialogue = self.dialogue if isinstance(self.dialogue, dict) else {}
-        self.dialogue = {
-            "session_id": str(dialogue.get("session_id", "")),
-            "floor_turn": max(0, int(dialogue.get("floor_turn", 0) or 0)),
-            "committed_turn": max(0, int(dialogue.get("committed_turn", 0) or 0)),
-        }
-        return self
-
-    def to_dict(self) -> dict[str, Any]:
-        return asdict(self.normalized())
-
-    def recover_eligibility(self) -> None:
-        for value in self.eligibility.values():
-            until = value.get("until_tick")
-            if not value["can_act"] and until is not None and int(until) <= self.timeline["tick"]:
-                value.update(can_act=True, reason="", until_tick=None)
-
-    def eligible(self) -> list[str]:
-        return [name for name in self.characters if self.eligibility[name]["can_act"]]
-
-    def timed(self) -> bool:
-        return bool(self.timeline["countdowns"]) or any(scene["phase"] in TIMED_PHASES for scene in self.scenes.values())
-
-    def scene_groups(self) -> dict[str, dict[str, Any]]:
-        return {
-            scene: {
-                "characters": [name for name in self.characters if self.locations.get(name) == scene],
-                "positions": {name: self.positions.get(name, "") for name in self.characters if self.locations.get(name) == scene},
-                "transits_to": [name for name, transit in self.transits.items() if transit["to"] == scene],
-                **value,
-            }
-            for scene, value in self.scenes.items()
-        }
+def _records(value: Any) -> dict[str, dict[str, Any]]:
+    return {
+        str(key): deepcopy(row)
+        for key, row in (value.items() if isinstance(value, dict) else [])
+        if str(key).strip() and isinstance(row, dict)
+    }
 
 
 @dataclass
-class PreparationState:
-    schema_version: int = 4
-    module: str = ""
+class SetupState:
+    module_id: str = ""
     characters: list[str] = field(default_factory=list)
     character_creation_active: bool = False
     character_draft: dict[str, Any] = field(default_factory=dict)
-    dialogue: dict[str, Any] = field(default_factory=lambda: {"session_id": "", "floor_turn": 0, "committed_turn": 0})
+    dialogue_cursor: dict[str, Any] = field(default_factory=lambda: {"session_id": "", "floor_turn": 0, "committed_turn": 0})
 
     @classmethod
-    def from_dict(cls, value: dict[str, Any] | None) -> "PreparationState":
+    def from_dict(cls, value: dict[str, Any] | None) -> "SetupState":
         source = value or {}
-        if source and source.get("schema_version") != 4:
-            raise ValueError("legacy preparation state detected; restart the v4 setup flow")
-        known = {key: source[key] for key in cls.__dataclass_fields__ if key in source}
-        return cls(**known).normalized()
+        unknown = set(source).difference(cls.__dataclass_fields__)
+        if unknown: raise ValueError("unknown setup fields: " + ", ".join(sorted(unknown)))
+        return cls(**{key: deepcopy(source[key]) for key in cls.__dataclass_fields__ if key in source}).normalized()
 
-    def normalized(self) -> "PreparationState":
-        self.schema_version = 4
-        self.module = str(self.module).strip()
+    def normalized(self) -> "SetupState":
+        self.module_id = str(self.module_id).strip()
         self.characters = unique(self.characters)
         self.character_creation_active = bool(self.character_creation_active)
-        self.character_draft = dict(self.character_draft) if isinstance(self.character_draft, dict) else {}
+        self.character_draft = deepcopy(self.character_draft) if isinstance(self.character_draft, dict) else {}
+        cursor = self.dialogue_cursor if isinstance(self.dialogue_cursor, dict) else {}
+        self.dialogue_cursor = {
+            "session_id": str(cursor.get("session_id", "")),
+            "floor_turn": max(0, int(cursor.get("floor_turn", 0) or 0)),
+            "committed_turn": max(0, int(cursor.get("committed_turn", 0) or 0)),
+        }
         return self
 
     @property
     def missing(self) -> list[str]:
-        return [key for key, value in (("module", self.module), ("characters", self.characters)) if not value]
+        return [name for name, present in (("module", bool(self.module_id)), ("characters", bool(self.characters))) if not present]
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self.normalized())
+
+
+@dataclass
+class WorldState:
+    module_id: str = ""
+    characters: list[str] = field(default_factory=list)
+    character_whereabouts: dict[str, dict[str, Any]] = field(default_factory=dict)
+    scene_records: dict[str, dict[str, Any]] = field(default_factory=dict)
+    world_facts: dict[str, dict[str, Any]] = field(default_factory=dict)
+    character_beliefs: dict[str, dict[str, Any]] = field(default_factory=dict)
+    entity_relationships: dict[str, dict[str, Any]] = field(default_factory=dict)
+    open_story_threads: dict[str, dict[str, Any]] = field(default_factory=dict)
+    item_placements: dict[str, dict[str, Any]] = field(default_factory=dict)
+    character_mechanics: dict[str, dict[str, Any]] = field(default_factory=dict)
+    action_eligibility: dict[str, dict[str, Any]] = field(default_factory=dict)
+    global_clock: dict[str, Any] = field(default_factory=lambda: {"tick": 0, "countdowns": {}})
+    pending_action_gates: dict[str, dict[str, Any]] = field(default_factory=dict)
+    dialogue_cursor: dict[str, Any] = field(default_factory=lambda: {"session_id": "", "floor_turn": 0, "committed_turn": 0})
+
+    @classmethod
+    def from_dict(cls, value: dict[str, Any] | None) -> "WorldState":
+        source = value or {}
+        unknown = set(source).difference(cls.__dataclass_fields__)
+        if unknown: raise ValueError("unknown world fields: " + ", ".join(sorted(unknown)))
+        return cls(**{key: deepcopy(source[key]) for key in cls.__dataclass_fields__ if key in source}).normalized()
+
+    def normalized(self) -> "WorldState":
+        self.module_id = str(self.module_id).strip()
+        self.characters = unique(self.characters)
+        if not self.module_id or not self.characters:
+            raise ValueError("active world requires module_id and at least one character")
+
+        raw_whereabouts = self.character_whereabouts if isinstance(self.character_whereabouts, dict) else {}
+        whereabouts: dict[str, dict[str, Any]] = {}
+        for character in self.characters:
+            row = raw_whereabouts.get(character)
+            if not isinstance(row, dict):
+                raise ValueError(f"character_whereabouts is missing {character}")
+            status = str(row.get("status", ""))
+            if status == "at_scene":
+                unknown = set(row).difference({"status", "scene_id", "position_note"})
+                if unknown: raise ValueError(f"{character} at_scene whereabouts has unknown fields: {', '.join(sorted(unknown))}")
+                scene_id = str(row.get("scene_id", "")).strip()
+                if not scene_id:
+                    raise ValueError(f"{character} at_scene whereabouts requires scene_id")
+                whereabouts[character] = {
+                    "status": "at_scene",
+                    "scene_id": scene_id,
+                    "position_note": str(row.get("position_note", "场景内（未细分）")).strip() or "场景内（未细分）",
+                }
+            elif status == "traveling":
+                unknown = set(row).difference({"status", "origin_scene_id", "destination_scene_id", "progress_ticks", "required_ticks", "position_note"})
+                if unknown: raise ValueError(f"{character} traveling whereabouts has unknown fields: {', '.join(sorted(unknown))}")
+                origin = str(row.get("origin_scene_id", "")).strip()
+                destination = str(row.get("destination_scene_id", "")).strip()
+                progress = max(0, int(row.get("progress_ticks", 0) or 0))
+                required = max(1, int(row.get("required_ticks", 1) or 1))
+                if not origin or not destination or progress >= required:
+                    raise ValueError(f"{character} traveling whereabouts is incomplete or already due for resolution")
+                whereabouts[character] = {
+                    "status": "traveling",
+                    "origin_scene_id": origin,
+                    "destination_scene_id": destination,
+                    "progress_ticks": progress,
+                    "required_ticks": required,
+                    "position_note": str(row.get("position_note", "途中")).strip() or "途中",
+                }
+            else:
+                raise ValueError(f"{character} whereabouts.status must be at_scene or traveling")
+        self.character_whereabouts = whereabouts
+
+        scene_ids = self.referenced_scene_ids()
+        raw_scenes = self.scene_records if isinstance(self.scene_records, dict) else {}
+        self.scene_records = {}
+        for scene_id in sorted(set(raw_scenes) | scene_ids, key=str.casefold):
+            row = raw_scenes.get(scene_id, {}) if isinstance(raw_scenes.get(scene_id, {}), dict) else {}
+            unknown = set(row).difference({"status", "phase", "npc_ids", "summary", "rule_bundle_ids"})
+            if unknown: raise ValueError(f"scene_records.{scene_id} has unknown fields: {', '.join(sorted(unknown))}")
+            self.scene_records[scene_id] = {
+                "status": "active" if scene_id in scene_ids else "inactive",
+                "phase": phase(row.get("phase", "exploration")),
+                "npc_ids": unique(row.get("npc_ids", [])),
+                "summary": str(row.get("summary", "")).strip(),
+                "rule_bundle_ids": unique(row.get("rule_bundle_ids", [])),
+            }
+
+        self.world_facts = _records(self.world_facts)
+        raw_beliefs = self.character_beliefs if isinstance(self.character_beliefs, dict) else {}
+        self.character_beliefs = {name: _records(raw_beliefs.get(name)) for name in self.characters}
+        self.entity_relationships = _records(self.entity_relationships)
+        self.open_story_threads = _records(self.open_story_threads)
+        self.item_placements = _records(self.item_placements)
+
+        raw_mechanics = self.character_mechanics if isinstance(self.character_mechanics, dict) else {}
+        self.character_mechanics = {name: _mechanics(raw_mechanics.get(name)) for name in self.characters}
+        raw_eligibility = self.action_eligibility if isinstance(self.action_eligibility, dict) else {}
+        self.action_eligibility = {
+            name: {
+                "can_act": bool((raw_eligibility.get(name) or {}).get("can_act", True)),
+                "reason": str((raw_eligibility.get(name) or {}).get("reason", "")).strip(),
+                "restore_at_tick": (raw_eligibility.get(name) or {}).get("restore_at_tick"),
+            }
+            for name in self.characters
+        }
+        clock = self.global_clock if isinstance(self.global_clock, dict) else {}
+        self.global_clock = {
+            "tick": max(0, int(clock.get("tick", 0) or 0)),
+            "countdowns": _records(clock.get("countdowns")),
+        }
+        gates = _records(self.pending_action_gates)
+        gate_fields = {"status", "clock_scope", "required_characters", "actions_by_character", "checks_by_id", "events", "scene_ids", "rule_bundle_ids", "resolution_form"}
+        action_fields = {"character", "kind", "intent", "spoken", "travel"}
+        form_fields = {"form_id", "state_version", "form_hash", "required_outcomes_for", "required_whereabouts_for", "allowed_characters", "allowed_scene_ids", "allowed_effect_kinds", "allowed_reference_ids", "creatable_reference_types", "required_effect_slots", "answer_template", "field_help", "instruction"}
+        for gate_id, gate in gates.items():
+            unknown = set(gate).difference(gate_fields)
+            if unknown: raise ValueError(f"pending_action_gates.{gate_id} has unknown fields: {', '.join(sorted(unknown))}")
+            if gate.get("status") not in {"collecting_actions", "ready_to_resolve"} or gate.get("clock_scope") not in {"local", "global"}: raise ValueError(f"pending_action_gates.{gate_id} has invalid status or clock_scope")
+            for character, action in (gate.get("actions_by_character") or {}).items():
+                unknown = set(action).difference(action_fields)
+                if unknown: raise ValueError(f"pending_action_gates.{gate_id}.actions_by_character.{character} has unknown fields: {', '.join(sorted(unknown))}")
+            form = gate.get("resolution_form")
+            if form is not None:
+                unknown = set(form).difference(form_fields)
+                if unknown: raise ValueError(f"pending_action_gates.{gate_id}.resolution_form has unknown fields: {', '.join(sorted(unknown))}")
+        self.pending_action_gates = gates
+        cursor = self.dialogue_cursor if isinstance(self.dialogue_cursor, dict) else {}
+        self.dialogue_cursor = {
+            "session_id": str(cursor.get("session_id", "")),
+            "floor_turn": max(0, int(cursor.get("floor_turn", 0) or 0)),
+            "committed_turn": max(0, int(cursor.get("committed_turn", 0) or 0)),
+        }
+        return self
+
+    def referenced_scene_ids(self) -> set[str]:
+        result: set[str] = set()
+        for row in self.character_whereabouts.values():
+            if row.get("status") == "at_scene":
+                result.add(str(row.get("scene_id", "")))
+            else:
+                result.update({str(row.get("origin_scene_id", "")), str(row.get("destination_scene_id", ""))})
+        return {value for value in result if value}
+
+    def character_scene(self, character: str) -> str:
+        row = self.character_whereabouts[character]
+        return str(row["scene_id"] if row["status"] == "at_scene" else row["origin_scene_id"])
+
+    def eligible_characters(self) -> list[str]:
+        return [name for name in self.characters if self.action_eligibility[name]["can_act"]]
+
+    def recover_eligibility(self) -> None:
+        tick = self.global_clock["tick"]
+        for row in self.action_eligibility.values():
+            restore = row.get("restore_at_tick")
+            if not row["can_act"] and restore is not None and int(restore) <= tick:
+                row.update(can_act=True, reason="", restore_at_tick=None)
+
+    def timed(self) -> bool:
+        return bool(self.global_clock["countdowns"]) or any(
+            row["status"] == "active" and row["phase"] in TIMED_PHASES for row in self.scene_records.values()
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self.normalized())
+
+
+@dataclass
+class ContextState:
+    schema_version: int = 5
+    state_version: int = 0
+    lifecycle_state: str = "idle"
+    setup: SetupState | None = None
+    world: WorldState | None = None
+    event_cursor: int = 0
+
+    @classmethod
+    def from_dict(cls, value: dict[str, Any] | None) -> "ContextState":
+        source = value or {}
+        if source and source.get("schema_version") != 5:
+            raise ValueError("legacy runtime state requires v4-to-v5 migration")
+        unknown = set(source).difference({"schema_version", "state_version", "lifecycle_state", "setup", "world", "event_cursor"})
+        if unknown: raise ValueError("unknown context state fields: " + ", ".join(sorted(unknown)))
+        state = cls(
+            schema_version=5,
+            state_version=int(source.get("state_version", 0) or 0),
+            lifecycle_state=str(source.get("lifecycle_state", "idle")),
+            setup=SetupState.from_dict(source.get("setup")) if isinstance(source.get("setup"), dict) else None,
+            world=WorldState.from_dict(source.get("world")) if isinstance(source.get("world"), dict) else None,
+            event_cursor=int(source.get("event_cursor", 0) or 0),
+        )
+        return state.normalized()
+
+    def normalized(self) -> "ContextState":
+        self.schema_version = 5
+        self.state_version = max(0, int(self.state_version))
+        self.event_cursor = max(0, int(self.event_cursor))
+        if self.lifecycle_state not in LIFECYCLES:
+            raise ValueError("lifecycle_state must be idle, preparing, or active")
+        if self.lifecycle_state == "idle":
+            self.setup = None
+            self.world = None
+        elif self.lifecycle_state == "preparing":
+            self.setup = (self.setup or SetupState()).normalized()
+            self.world = None
+        else:
+            if self.world is None:
+                raise ValueError("active lifecycle requires world")
+            self.world = self.world.normalized()
+            self.setup = None
+        return self
+
+    @property
+    def is_active(self) -> bool:
+        return self.lifecycle_state == "active" and self.world is not None
+
+    def next_version(self) -> "ContextState":
+        self.state_version += 1
+        return self
+
+    def to_dict(self) -> dict[str, Any]:
+        self.normalized()
+        return {
+            "schema_version": 5,
+            "state_version": self.state_version,
+            "lifecycle_state": self.lifecycle_state,
+            "setup": self.setup.to_dict() if self.setup else None,
+            "world": self.world.to_dict() if self.world else None,
+            "event_cursor": self.event_cursor,
+        }

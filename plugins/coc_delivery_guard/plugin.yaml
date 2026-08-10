@@ -1,0 +1,6 @@
+name: coc-delivery-guard
+version: "1.0.0"
+description: Ensures committed CoC check and ruling lines reach the player without rewriting narrative prose.
+hooks:
+  - post_tool_call
+  - transform_llm_output

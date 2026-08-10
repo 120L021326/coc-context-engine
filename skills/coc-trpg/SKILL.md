@@ -1,38 +1,34 @@
 ---
 name: coc-trpg
-description: 通过 coc_frame Context Engine v4 的四个严格工具运行 CoC 7e 游戏，包括目录、准备/建卡、推进和存档生命周期。
+description: 通过 coc_frame Context Engine v5 的四个严格工具运行 CoC 7e 游戏，包括目录、单一 lifecycle、准备/建卡、行动门、专属裁定表单和存档恢复。
 ---
 
-# CoC Context Runtime v4
+# CoC Context Runtime v5
 
-`<coc-context-frame>` 已提供完整权威资料。不要重复 `skill_view`，不要搜索或读取磁盘 guide、规则、角色卡和状态。四工具缺失时停止并要求重启 Hermes；禁止文件 fallback、手工骰子和直接写状态。
+`<coc-context-frame>` 已加载权威资料、完整只读状态和字段字典。不要重复读取 Skill、搜索 guide/规则/状态或使用磁盘 fallback。四工具缺失时停止并要求重启 Hermes。
 
-| 工具 | 必需结构 | 用途 | 返回后 |
-|---|---|---|---|
-| `coc_context_catalog` | `{"kinds":[...]}` | 未知选择时列模组、角色、存档 | 展示一次，不重复 catalog |
-| `coc_context_setup` | `{"operation":"...",...}` | 新局选择、建卡、开局 | 严格按 `next_step` |
-| `coc_context_play` | `{"operation":"...",...}` | 活动游戏唯一状态入口 | 严格按 `next_call` |
-| `coc_context_session` | `{"operation":"...",...}` | 保存、恢复、丢弃 | 恢复后直接叙述 |
+| 当前情况 | 工具 | 调用后 |
+|---|---|---|
+| 选择未知 | `coc_context_catalog` | 展示一次并询问选择 |
+| `idle/preparing` 新局或建卡 | `coc_context_setup` | 严格执行 `next_step` |
+| `active` 中出现游戏行动 | `coc_context_play` | 复制唯一 `next_call` |
+| 保存、恢复、放弃 | `coc_context_session` | 恢复后直接叙述 |
 
-玩家已明确选择时不调用 catalog。setup 的 operation 只能是 `select | begin_character | update_character | finalize_character | start`。`start` 返回 `next_step=narrate_opening` 后停止调用工具并叙述开场。session 只能是 `save | resume | discard`；resume 返回 `narrate_resume` 后不调用 setup。
+Lifecycle 只有 `idle | preparing | active`。`waiting_for` 和 `ready_to_resolve` 是行动门状态，不是 lifecycle。
 
-play 只有三条调用路径：
+Play 只有三种结构：
 
 ```json
 {"operation":"submit","actions":[...],"checks":[...],"events":[...],"rules_needed":[...]}
-{"operation":"continue","target_beat_id":"工具返回的 ID","actions":[...],"checks":[...]}
-{"operation":"resolve","target_beat_id":"工具返回的 ID","resolution":{"outcomes":{...}}}
+{"operation":"continue","gate_id":"工具返回值","actions":[...],"checks":[...]}
+{"operation":"resolve","form_id":"工具返回值","state_version":12,"form_hash":"工具返回值","answers":{...}}
 ```
 
-- `submit`：新动作。确定性且上下文已完整时可同时带 `resolution`；有 checks 时禁止带 resolution。
-- `continue`：只补工具 `waiting_for` 中缺少角色的 actions，可附这些新动作的 checks。不得带 events、rules 或 resolution。
-- `resolve`：只带既有 `target_beat_id + resolution`；不得重发 actions/checks，不得用新 ID 重掷。
-- `actions[].intent` 保持玩家原话的粒度；不要把“调查房间”改写成 guide 中具体线索的检查清单。具体发现只写入 resolution。
-- action 的旅行目标必须是 `actions[].travel.to`；只有计时旅行才用 `required_ticks`，普通旅行省略。不要提交 beat、participants、moves 或 travel_progress。
-- ability check 必须在掷骰前给出 `ability,target,dice,actors,trigger,purpose,stakes.success,stakes.failure`；effect check 不含 target/stakes。
-- 每个 travel action 在 resolution 中恰有一个 `travel_results`：`arrived | blocked | in_transit`。
-- 旅行角色的场景与精确位置完全由 `travel_results.destination/position` 提交；旅行角色禁止出现在 `position_updates`。`position_updates` 仅用于非旅行角色确实发生的场景内移动，未移动时省略。
-- 分头行动中仅某个角色获知的信息写 `resolution.knowledge.<角色>.add`；`facts.known_clues` 只保存世界事实或所有 PC 已共享的信息。
-- 物品仅在玩家明确拿取、转交、丢弃或使用时提交 `item_changes`；发现物品不等于取得。
+- `submit` 只登记玩家语义；禁止发送状态字段、参与者、同步类型、answers 或 resolution。
+- `continue` 只补 `waiting_for` 中角色的声明。
+- `resolve` 必须复制 `next_call.arguments`，替换 outcome 占位文本，并只使用表单允许的 effect。不要重发 action/check，不要自己构造字段。
+- 工具返回 `resolved` 后停止调用，只叙述 `narration_packet` 与已加载场景可见事实。
+- 模型永远不直接编辑 `context_state.json`。完整状态中的字段均只读；状态变化只能通过当前表单 effect。
+- `pass` 只能来自玩家明确放弃。`intent` 保持玩家原始粒度。发现物品不等于取得。
 
-工具返回 `waiting_for` 时询问列出的精确角色名；返回 `needs_resolution` 时直接遵循 `next_call.arguments + next_call.resolution_contract`，不要重新推导 Schema，也不要添加无变化的可选字段；返回 `resolved` 后工具权限结束，只使用 `narration_packet` 叙述。
+`start → narrate_opening` 和 `resume → narrate_resume` 后直接叙述，不再调用 setup/play。

@@ -57,7 +57,7 @@ def main() -> int:
 
     plugin = root.parent / "plugins" / "context_engine" / "coc_frame"
     if plugin.is_dir():
-        for name in ("__init__.py", "engine.py", "assembler.py", "plugin.yaml"):
+        for name in ("__init__.py", "engine.py", "assembler.py", "state_contract.py", "plugin.yaml"):
             check(
                 (plugin / name).is_file(),
                 f"coc_frame/{name}",
@@ -66,6 +66,12 @@ def main() -> int:
             )
     else:
         warn(False, "", "仓库旁未发现 coc_frame 插件；不影响骰子和模组导入功能")
+    guard = root.parent / "plugins" / "coc_delivery_guard"
+    warn(
+        (guard / "plugin.yaml").is_file() and (guard / "__init__.py").is_file(),
+        "coc_delivery_guard 输出保护插件",
+        "未发现 coc_delivery_guard；游戏仍可运行，但遗漏的检定/裁定行不会自动补齐",
+    )
 
     dice_script = scripts / "dice.py"
     if dice_script.is_file():

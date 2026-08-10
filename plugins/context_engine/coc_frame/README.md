@@ -1,19 +1,24 @@
-# CoC Context Engine v4
+# CoC Context Engine v5
 
-`coc_frame 4.0.1` 每轮重建 canonical、route、volatile，只压缩已经结构化提交的旧对话。
+`coc_frame 5.0.0` 公开四个工具，并通过单一 `context_state.json` 表示 `idle | preparing | active` lifecycle。
 
-公开工具只有 `coc_context_catalog`、`coc_context_setup`、`coc_context_play`、`coc_context_session`。除 catalog 外，所有工具都要求 `operation`；setup、play、session 用互斥 `oneOf` 分支，所有根 schema 均显式为 `type=object, additionalProperties=false`。
+活动世界使用不重叠字段：`character_whereabouts`、`scene_records`、`world_facts`、`character_beliefs`、`entity_relationships`、`open_story_threads`、`item_placements`、`character_mechanics`、`action_eligibility`、`global_clock`、`pending_action_gates` 和 `dialogue_cursor`。
 
-状态 schema v4 使用独立 `locations`、`positions`、`knowledge`、`items` 与 `transits`。旅行只由 `travel_results` 表达，物品只由 `item_changes` 表达，机械角色状态只由 `character_updates` 表达。`knowledge` 按角色隔离分头获得的信息；`facts.known_clues` 只保存世界事实或全员已共享信息。公开接口不存在 `moves`、`travel_progress`、通用 position 深合并或剧情关键词门禁。
+`play` 协议：
 
-`play` 返回 `next_call.operation`：
+1. `submit` 只登记玩家语义；
+2. `continue` 只补行动门缺少的角色；
+3. 引擎冻结检定并返回带 `form_id + state_version + form_hash` 的专属 `resolution_form`；
+4. `resolve` 只填写表单 `answers`；
+5. 成功后同时追加 `events.jsonl`、更新快照并返回 `narration_packet`。
 
-- `continue`：只补 `waiting_for` 角色的 actions；
-- `resolve`：只提交同一 beat 的 resolution；
-- `narrate`：禁止继续调用工具，只使用过滤后的 `narration_packet`。
+全局战斗、追逐和倒计时行动门由引擎推导所有能行动 PC。事件先追加到账本，快照随后原子替换；若进程在两者之间中断，启动时按 `event_cursor` 重放尾部。`event_index.json` 保存结构引用与 JSONL 字节偏移，Route/Volatile 只读取相关和近期事件；派生索引可以随时重建。
 
-`resolve` 前的 `next_call` 携带当前 beat 专属 `resolution_contract`：必须覆盖的 outcomes、每个旅行角色及目标、允许/禁止使用 `position_updates` 的角色，以及信息边界。模型应直接遵循该结构，不重新推导通用 Schema。
+状态字段字典和 effect 语义契约位于 `state_contract.py`；`contracts.py` 直接复用 effect 契约生成字段说明，并作为四工具 JSON Schema 的唯一导出入口。运行：
 
-未加载目的地先保存 beat，使下一次 Route 同时加载来源与目标 guide；模型再裁定 arrived、blocked 或 in_transit。hidden checks 保留在 durable beat 中，但不会进入玩家叙事包。
+```powershell
+python coc/scripts/check_context_contracts.py --write
+python -m unittest tests.test_context_frame -v
+```
 
-唯一公开契约源是 `contracts.py`。运行 `python coc/scripts/check_context_contracts.py --write` 确定性更新快照；CI 使用无参数模式检查快照与 examples。
+`plugins/coc_delivery_guard` 是独立普通 Hermes 插件，用于确定性补齐遗漏的玩家可见检定/裁定行；它不改写模型剧情正文。

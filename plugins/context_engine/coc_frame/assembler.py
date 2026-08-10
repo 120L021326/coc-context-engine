@@ -1,5 +1,4 @@
-"""Three cache-friendly frames: canonical, route, then volatile dialogue/state."""
-
+"""Build cache-friendly canonical, route, and volatile v5 frames."""
 from __future__ import annotations
 
 import hashlib
@@ -11,8 +10,9 @@ from pathlib import Path
 from typing import Any
 
 from .dialogue import build_dialogue_window, content_text, current_turn_contract
-from .model import ContextState, PreparationState, unique
+from .model import ContextState, SetupState, unique
 from .routing import rule_path, select_rule_bundles
+from .state_contract import compact_field_dictionary
 from .state_store import StateStore
 
 
@@ -33,8 +33,7 @@ class AssembledContext:
 def resolve_coc_root(explicit: Path | None = None) -> Path:
     if explicit: return explicit.resolve()
     configured = os.environ.get("COC_ROOT")
-    if configured: return Path(configured).resolve()
-    return Path.cwd() / "coc"
+    return Path(configured).resolve() if configured else Path.cwd() / "coc"
 
 
 def _token_estimate(messages: list[dict[str, Any]]) -> int:
@@ -60,68 +59,95 @@ class FrameAssembler:
         text = path.read_text(encoding="utf-8-sig").replace("\r\n", "\n").strip()
         return label, f"\n===== SOURCE: {label} =====\n{text}\n"
 
-    def _message(self, tier: str, body: str, signature: str = "") -> str:
+    @staticmethod
+    def _message(tier: str, body: str, signature: str = "") -> str:
         marker = f'<coc-context-frame tier="{tier}"' + (f' signature="{signature}"' if signature else "") + ">"
         return marker + body + "\n</coc-context-frame>"
 
-    def _canonical(self, state: ContextState) -> tuple[str, list[str]]:
-        paths = [self.repository_root / "SOUL.md", self.repository_root / "skills" / "coc-trpg" / "SKILL.md", self.repository_root / "skills" / "coc7e-keeper" / "SKILL.md", rule_path(self.repository_root, "core-check"), self.store.guide_dir(state.module) / "00-总览.md"]
-        appendix = self.store.guide_dir(state.module) / "附录-角色与怪物.md"
-        if appendix.is_file(): paths.append(appendix)
-        for name in state.characters:
-            core = self.store.character_core_path(name)
-            if core.is_file(): paths.append(core)
+    def _base_sources(self) -> tuple[list[str], list[str]]:
         labels: list[str] = []; blocks: list[str] = []
-        for path in paths:
-            source = self._read(path, required=path.name not in {"SOUL.md", "附录-角色与怪物.md"})
-            if source: labels.append(source[0]); blocks.append(source[1])
-        return "\nAuthority sources are complete and never dialogue-compressed. Do not reveal unrevealed facts.\n" + "".join(blocks), labels
-
-    def _route(self, state: ContextState, incoming: str) -> tuple[str, list[str]]:
-        pending_destinations: dict[str, list[str]] = {}
-        pending_rules: list[str] = []
-        for beat_id, beat in state.pending_beats.items():
-            destinations = unique([str(action.get("travel", {}).get("to", "")) for action in beat.get("declarations", {}).values() if action.get("kind") == "travel"])
-            if destinations:
-                pending_destinations[beat_id] = destinations
-            pending_rules.extend(beat.get("rules_needed", []))
-        scene_names = sorted(set(state.scenes) | {scene for values in pending_destinations.values() for scene in values}, key=str.casefold)
-        paths = [self.store.resolve_scene(state.module, scene) for scene in scene_names]
-        for bundle in select_rule_bundles(state, unique(pending_rules)): paths.append(rule_path(self.repository_root, bundle))
-        labels: list[str] = []; blocks: list[str] = []
-        seen: set[Path] = set()
-        for path in paths:
-            if path.resolve() in seen: continue
-            seen.add(path.resolve()); source = self._read(path)
-            if source: labels.append(source[0]); blocks.append(source[1])
-        groups = json.dumps(state.scene_groups(), ensure_ascii=False, sort_keys=True, indent=2)
-        pending = json.dumps(pending_destinations, ensure_ascii=False, sort_keys=True, indent=2)
-        return "\n===== LIVE SCENE GROUPS =====\n" + groups + "\n===== PENDING DESTINATION GUIDES =====\n" + pending + "\nLive and pending destination scenes are complete. A pending destination is context for model adjudication, not proof that a character arrived or entered. Do not mix information across scene groups.\n" + "".join(blocks), labels
-
-    def _preparation(self, preparation: PreparationState, incoming: str) -> tuple[str, str, list[str]]:
-        paths = [self.repository_root / "SOUL.md", self.repository_root / "skills" / "coc-trpg" / "SKILL.md", self.repository_root / "skills" / "coc7e-keeper" / "SKILL.md"]
-        for name in preparation.characters:
-            path = self.store.character_core_path(name)
-            if path.is_file(): paths.append(path)
-        labels: list[str] = []; blocks: list[str] = []
-        for path in paths:
+        for path in (self.repository_root / "SOUL.md", self.repository_root / "skills/coc-trpg/SKILL.md", self.repository_root / "skills/coc7e-keeper/SKILL.md"):
             source = self._read(path, required=path.name != "SOUL.md")
             if source: labels.append(source[0]); blocks.append(source[1])
-        canonical = "\nThis is spoiler-free setup. Do not load module overview, scenes, or secrets.\n" + "".join(blocks)
-        route = "\n===== SETUP STATE =====\n" + json.dumps({**preparation.to_dict(), "missing": preparation.missing}, ensure_ascii=False, indent=2, sort_keys=True)
-        if preparation.character_creation_active:
+        return labels, blocks
+
+    def _canonical(self, state: ContextState) -> tuple[str, list[str]]:
+        world = state.world
+        labels, blocks = self._base_sources()
+        paths = [rule_path(self.repository_root, "core-check"), self.store.guide_dir(world.module_id) / "00-总览.md"]
+        appendix = self.store.guide_dir(world.module_id) / "附录-角色与怪物.md"
+        if appendix.is_file(): paths.append(appendix)
+        for name in world.characters:
+            core = self.store.character_core_path(name)
+            if core.is_file(): paths.append(core)
+        for path in paths:
+            source = self._read(path, required=path.name != "附录-角色与怪物.md")
+            if source: labels.append(source[0]); blocks.append(source[1])
+        dictionary = json.dumps(compact_field_dictionary(), ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+        header = "\nAuthority sources are complete and never dialogue-compressed. State is read-only; change it only through the current resolution form.\n===== V5 STATE FIELD DICTIONARY =====\n" + dictionary + "\n"
+        return header + "".join(blocks), labels
+
+    def _route(self, state: ContextState) -> tuple[str, list[str]]:
+        world = state.world; destination_by_gate: dict[str, list[str]] = {}; requested_rules: list[str] = []
+        scene_ids = {scene_id for scene_id, row in world.scene_records.items() if row.get("status") == "active"}
+        for gate_id, gate in world.pending_action_gates.items():
+            destinations = unique([str(action.get("travel", {}).get("to", "")) for action in gate.get("actions_by_character", {}).values() if action.get("kind") == "travel"])
+            if destinations: destination_by_gate[gate_id] = destinations; scene_ids.update(destinations)
+            requested_rules.extend(gate.get("rule_bundle_ids", []))
+        paths = [self.store.resolve_scene(world.module_id, scene_id) for scene_id in sorted(scene_ids, key=str.casefold)]
+        for bundle in select_rule_bundles(state, unique(requested_rules)): paths.append(rule_path(self.repository_root, bundle))
+        labels: list[str] = []; blocks: list[str] = []; seen: set[Path] = set()
+        for path in paths:
+            resolved = path.resolve()
+            if resolved in seen: continue
+            seen.add(resolved); source = self._read(path)
+            if source: labels.append(source[0]); blocks.append(source[1])
+        groups: dict[str, Any] = {}
+        for scene_id in sorted(scene_ids):
+            groups[scene_id] = {
+                "characters": [name for name, where in world.character_whereabouts.items() if (where.get("scene_id") if where["status"] == "at_scene" else where.get("origin_scene_id")) == scene_id],
+                "traveling_to": [name for name, where in world.character_whereabouts.items() if where["status"] == "traveling" and where["destination_scene_id"] == scene_id],
+                "scene_record": world.scene_records.get(scene_id, {}),
+            }
+        route = "\n===== ACTIVE SCENE GROUPS =====\n" + json.dumps(groups, ensure_ascii=False, indent=2, sort_keys=True)
+        route += "\n===== PENDING DESTINATION GUIDES =====\n" + json.dumps(destination_by_gate, ensure_ascii=False, indent=2, sort_keys=True)
+        route += "\nA destination guide supplies facts for Keeper adjudication; it never proves arrival or entry. Keep scene knowledge separated.\n" + "".join(blocks)
+        return route, labels
+
+    def _preparing(self, setup: SetupState) -> tuple[str, str, list[str]]:
+        labels, blocks = self._base_sources()
+        for name in setup.characters:
+            source = self._read(self.store.character_core_path(name), required=False)
+            if source: labels.append(source[0]); blocks.append(source[1])
+        dictionary = json.dumps(compact_field_dictionary(), ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+        canonical = "\nSpoiler-free setup context. Do not load story guides.\n===== V5 STATE FIELD DICTIONARY =====\n" + dictionary + "\n" + "".join(blocks)
+        route = "\n===== SETUP =====\n" + json.dumps({**setup.to_dict(), "missing": setup.missing}, ensure_ascii=False, indent=2, sort_keys=True)
+        if setup.character_creation_active:
             for bundle in ("character-creation", "skills"):
-                source = self._read(rule_path(self.repository_root, bundle)); labels.append(source[0]); route += source[1]  # type: ignore[index]
+                source = self._read(rule_path(self.repository_root, bundle)); labels.append(source[0]); route += source[1]
         return canonical, route, labels
 
     def _idle(self) -> tuple[str, str, list[str]]:
-        paths = [self.repository_root / "SOUL.md", self.repository_root / "skills" / "coc-trpg" / "SKILL.md", self.repository_root / "skills" / "coc7e-keeper" / "SKILL.md"]
-        labels: list[str] = []; blocks: list[str] = []
-        for path in paths:
-            source = self._read(path, required=path.name != "SOUL.md")
-            if source: labels.append(source[0]); blocks.append(source[1])
-        canonical = "\nThis is spoiler-free idle/bootstrap context. Do not load story files.\n" + "".join(blocks)
-        return canonical, "\n===== LIFECYCLE =====\nidle\n", labels
+        labels, blocks = self._base_sources()
+        dictionary = json.dumps(compact_field_dictionary(), ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+        return "\nSpoiler-free idle context.\n===== V5 STATE FIELD DICTIONARY =====\n" + dictionary + "\n" + "".join(blocks), "\n===== LIFECYCLE_STATE =====\nidle\n", labels
+
+    def _relevant_events(self, state: ContextState, limit: int = 12) -> list[dict[str, Any]]:
+        if not state.is_active: return []
+        refs: set[str] = set(state.world.characters)
+        world = state.world
+        refs.update(world.referenced_scene_ids())
+        refs.update(world.world_facts)
+        refs.update(world.entity_relationships)
+        refs.update(world.open_story_threads)
+        refs.update(world.item_placements)
+        for records in (world.world_facts, world.entity_relationships, world.open_story_threads):
+            refs.update(str(row.get("source_event_id", "")) for row in records.values())
+        for beliefs in world.character_beliefs.values():
+            refs.update(beliefs)
+            refs.update(str(row.get("source_event_id", "")) for row in beliefs.values())
+        refs.discard("")
+        return self.store.relevant_events(refs, recent=limit)
 
     @staticmethod
     def _incoming(request: list[dict[str, Any]], incoming: dict[str, Any] | None) -> str:
@@ -135,45 +161,27 @@ class FrameAssembler:
         return ""
 
     def assemble(self, request_messages: list[dict[str, Any]], *, conversation_messages: list[dict[str, Any]] | None = None, incoming_message: dict[str, Any] | None = None, budget_tokens: int = 0) -> AssembledContext:
-        incoming = self._incoming(request_messages, incoming_message)
-        active = self.store.load_active(); preparation = self.store.load_preparation()
-        if active:
-            canonical, canonical_labels = self._canonical(active); route, route_labels = self._route(active, incoming); volatile_state: Any = active.to_dict(); labels = canonical_labels + route_labels
-            floor, committed = active.dialogue["floor_turn"], active.dialogue["committed_turn"]
-            lifecycle, missing = "active", []
-        elif preparation:
-            canonical, route, labels = self._preparation(preparation, incoming)  # type: ignore[arg-type]
-            volatile_state = preparation.to_dict()  # type: ignore[union-attr]
-            floor, committed = preparation.dialogue["floor_turn"], preparation.dialogue["committed_turn"]  # type: ignore[union-attr]
-            lifecycle, missing = "preparing", preparation.missing
+        incoming = self._incoming(request_messages, incoming_message); state = self.store.load_state(); missing: list[str] = []
+        if state.lifecycle_state == "active":
+            canonical, canonical_labels = self._canonical(state); route, route_labels = self._route(state); labels = canonical_labels + route_labels
+            cursor = state.world.dialogue_cursor; volatile_state: Any = state.to_dict(); relevant_events = self._relevant_events(state)
+        elif state.lifecycle_state == "preparing":
+            canonical, route, labels = self._preparing(state.setup); cursor = state.setup.dialogue_cursor; volatile_state = state.to_dict(); relevant_events = []; missing = state.setup.missing
         else:
-            canonical, route, labels = self._idle()
-            volatile_state = {"lifecycle": "idle"}
-            floor = committed = 0
-            lifecycle, missing = "idle", []
+            canonical, route, labels = self._idle(); cursor = {"floor_turn": 0, "committed_turn": 0}; volatile_state = state.to_dict(); relevant_events = []
         canonical_sig, route_sig = _signature(canonical), _signature(route)
         controls = [deepcopy(item) for item in request_messages if item.get("role") in {"system", "developer"}]
         fixed = controls + [{"role": "user", "content": self._message("canonical", canonical, canonical_sig)}, {"role": "user", "content": self._message("route", route, route_sig)}]
-        budget_limited = budget_tokens > 0
-        usable = max(0, budget_tokens - self.reserve_output_tokens) if budget_limited else 0
-        fixed_cost = _token_estimate(fixed)
+        budget_limited = budget_tokens > 0; usable = max(0, budget_tokens - self.reserve_output_tokens) if budget_limited else 0; fixed_cost = _token_estimate(fixed)
         if budget_limited and fixed_cost > usable: raise ContextBudgetError(f"权威上下文需要约 {fixed_cost} tokens，预算仅 {usable}")
         remaining = max(0, usable - fixed_cost) if budget_limited else self.dialogue_summary_chars + self.dialogue_recent_chars
-        window = build_dialogue_window(conversation_messages, incoming_text=incoming, dialogue_floor_turn=floor, last_committed_turn=committed, recent_messages=self.recent_messages, summary_chars=min(self.dialogue_summary_chars, remaining // 3), recent_chars=min(self.dialogue_recent_chars, remaining))
-        pending_hint = ""
-        if active:
-            waits = []
-            for beat_id, pending in active.pending_beats.items():
-                missing = [name for name in pending.get("participants", []) if name not in pending.get("declarations", {})]
-                waits.append({"id": beat_id, "mode": pending.get("mode"), "gate_members": pending.get("participants", []), "declared_characters": sorted(pending.get("declarations", {})), "waiting_for": missing, "scenes": pending.get("scenes", []), "next_call": self.store.pending_next_call(beat_id)})
-            pending_hint = "\n===== TIME AND SYNCHRONIZATION =====\n" + json.dumps({"timeline": active.timeline, "eligibility": active.eligibility, "transits": active.transits, "pending_beats": waits}, ensure_ascii=False, sort_keys=True) + "\nSubmit story semantics, never beat kinds or participants.\n"
-        # request_messages is the already-selected API request and may omit the
-        # assistant/tool pair from earlier iterations in this same user turn.
-        # Hermes passes the durable, complete trajectory separately.
+        window = build_dialogue_window(conversation_messages, incoming_text=incoming, dialogue_floor_turn=cursor["floor_turn"], last_committed_turn=cursor["committed_turn"], recent_messages=self.recent_messages, summary_chars=min(self.dialogue_summary_chars, remaining // 3), recent_chars=min(self.dialogue_recent_chars, remaining))
         contract_messages = conversation_messages if conversation_messages is not None else request_messages
-        contract = current_turn_contract(contract_messages, incoming, lifecycle=lifecycle, missing=missing)
-        volatile = "\n===== TURN CONTRACT =====\n" + json.dumps(contract, ensure_ascii=False, sort_keys=True) + "\n===== STRUCTURED STATE =====\n" + json.dumps(volatile_state, ensure_ascii=False, indent=2, sort_keys=True) + pending_hint + "\n===== COMPACTED OLDER DIALOGUE =====\n" + (window.summary or "(none)") + "\n===== RECENT DIALOGUE =====\n" + (window.recent or "(none)") + "\n===== CURRENT PLAYER INPUT =====\n" + incoming
-        messages = fixed + [{"role": "user", "content": self._message("volatile", volatile)}]
-        estimated = _token_estimate(messages)
-        if budget_limited and estimated > usable: raise ContextBudgetError("在不截断权威资料和未提交对话的前提下，动态帧超出预算")
+        contract = current_turn_contract(contract_messages, incoming, lifecycle=state.lifecycle_state, missing=missing)
+        volatile = "\n===== TURN CONTRACT =====\n" + json.dumps(contract, ensure_ascii=False, sort_keys=True)
+        volatile += "\n===== COMPLETE CURRENT STATE (READ ONLY) =====\n" + json.dumps(volatile_state, ensure_ascii=False, indent=2, sort_keys=True)
+        volatile += "\n===== RELEVANT COMMITTED EVENTS =====\n" + json.dumps(relevant_events, ensure_ascii=False, indent=2, sort_keys=True)
+        volatile += "\n===== COMPACTED OLDER DIALOGUE =====\n" + (window.summary or "(none)") + "\n===== RECENT DIALOGUE =====\n" + (window.recent or "(none)") + "\n===== CURRENT PLAYER INPUT =====\n" + incoming
+        messages = fixed + [{"role": "user", "content": self._message("volatile", volatile)}]; estimated = _token_estimate(messages)
+        if budget_limited and estimated > usable: raise ContextBudgetError("完整 v5 状态、权威资料和未提交对话超出预算；拒绝静默截断")
         return AssembledContext(messages, canonical_sig, route_sig, estimated, window.total_turns + (1 if incoming else 0), tuple(labels))

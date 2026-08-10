@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Export/check the v4 tool-schema snapshot and validate example calls."""
+"""Export/check v5 tool schemas, field dictionary, and example calls."""
 from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -16,6 +17,8 @@ if str(PLUGIN_ROOT) not in sys.path:
     sys.path.insert(0, str(PLUGIN_ROOT))
 
 from coc_frame.contracts import get_tool_schemas  # noqa: E402
+from coc_frame.model import ContextState  # noqa: E402
+from coc_frame.state_contract import FIELD_DICTIONARY  # noqa: E402
 
 
 SNAPSHOT = REPOSITORY_ROOT / "examples" / "context-tools.schema.json"
@@ -64,8 +67,30 @@ def validate_repository_hygiene() -> list[str]:
         for path in root.rglob("live*.md") if root.exists() else []:
             errors.append(f"{path.relative_to(REPOSITORY_ROOT)}: retired live state file")
     example_state = json.loads((REPOSITORY_ROOT / "examples/雾港来信/context_state.json").read_text(encoding="utf-8"))
-    if example_state.get("schema_version") != 4:
-        errors.append("examples/雾港来信/context_state.json: expected schema_version 4")
+    if example_state.get("schema_version") != 5:
+        errors.append("examples/雾港来信/context_state.json: expected schema_version 5")
+    else:
+        try: ContextState.from_dict(example_state)
+        except ValueError as exc: errors.append(f"examples/雾港来信/context_state.json: {exc}")
+    dictionary_paths = [row.get("field") for row in FIELD_DICTIONARY]
+    if any(not value for value in dictionary_paths) or len(dictionary_paths) != len(set(dictionary_paths)):
+        errors.append("state field dictionary contains an empty or duplicate path")
+    for required in ("schema_version", "state_version", "lifecycle_state", "setup", "world", "event_cursor"):
+        if required not in dictionary_paths:
+            errors.append(f"state field dictionary lacks {required}")
+    for row in FIELD_DICTIONARY:
+        for required in ("field", "meaning", "data_type", "allowed_values", "written_by", "model_writable", "null_and_missing", "boundary", "invariant", "example", "common_error"):
+            if required not in row:
+                errors.append(f"state field dictionary row {row.get('field', '?')} lacks {required}")
+    operational_paths = [REPOSITORY_ROOT / "README.md", REPOSITORY_ROOT / "docs", REPOSITORY_ROOT / "skills", REPOSITORY_ROOT / "plugins/context_engine/coc_frame/README.md", REPOSITORY_ROOT / "examples/context-tool-calls.json"]
+    retired_terms = ("target_beat_id", "travel_results", "position_updates", "item_changes", "pending_beats", "recent_beats")
+    for root in operational_paths:
+        paths = [root] if root.is_file() else list(root.rglob("*")) if root.exists() else []
+        for path in paths:
+            if not path.is_file() or path.suffix.lower() not in {".md", ".json"}: continue
+            text = path.read_text(encoding="utf-8-sig")
+            for term in retired_terms:
+                if term in text: errors.append(f"{path.relative_to(REPOSITORY_ROOT)}: retired v4 field {term}")
     for path in (REPOSITORY_ROOT / "examples").rglob("*.md"):
         if "你们" in path.read_text(encoding="utf-8-sig"):
             errors.append(f"{path.relative_to(REPOSITORY_ROOT)}: player-facing second-person PC pronoun")

@@ -144,7 +144,7 @@ class CocFrameEngine(ContextEngine):
             elif name == "coc_context_setup":
                 result = store.setup(operation=args["operation"], module=args.get("module"), characters=args.get("characters"), patch=args.get("patch"), character=args.get("character"), add_to_session=args.get("add_to_session"), dialogue_turn=turn, dialogue_session_id=self._session_id)
             elif name == "coc_context_play":
-                result = store.play(operation=args["operation"], target_beat_id=args.get("target_beat_id"), actions=args.get("actions"), checks=args.get("checks"), events=args.get("events"), rules_needed=args.get("rules_needed"), resolution=args.get("resolution"), dialogue_turn=turn)
+                result = store.play(operation=args["operation"], gate_id=args.get("gate_id"), form_id=args.get("form_id"), state_version=args.get("state_version"), form_hash=args.get("form_hash"), actions=args.get("actions"), checks=args.get("checks"), events=args.get("events"), rules_needed=args.get("rules_needed"), answers=args.get("answers"), dialogue_turn=turn)
             elif name == "coc_context_session": result = store.session(operation=args.get("operation", ""), label=args.get("label", ""), close=bool(args.get("close", False)), save_id=args.get("save_id", ""), confirm=bool(args.get("confirm", False)), dialogue_turn=turn, dialogue_session_id=self._session_id)
             else: raise ValueError(f"未知 context engine tool: {name}")
             return json.dumps({"ok": True, "result": result}, ensure_ascii=False, sort_keys=True)
@@ -152,7 +152,7 @@ class CocFrameEngine(ContextEngine):
             payload: dict[str, Any] = {"ok": False, "error": str(exc)}
             if name == "coc_context_play" and args.get("operation") == "resolve":
                 try:
-                    repair = self._assembler().store.resolution_next_call(str(args.get("target_beat_id", "")))
+                    repair = self._assembler().store.resolution_next_call(str(args.get("form_id", "")))
                     if repair:
                         payload["repair"] = repair
                 except Exception:

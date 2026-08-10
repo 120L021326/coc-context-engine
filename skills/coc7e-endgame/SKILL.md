@@ -51,4 +51,4 @@ description: 在 CoC 模组主线已经完成、一盘游戏正式结束时撰�
 ## 与 coc7e-keeper 的关系
 
 - 终局文本是 coc7e-keeper 主持流程的收尾环节；本 skill 只负责「怎么写终局文本」
-- 场末按 coc7e-keeper 收口：启用 `coc_frame` 时以 `coc_context_play` 提交结算事实，再调用 `coc_context_session`，参数为 `{"operation":"save","label":"终局","close":true}`。
+- 场末按 coc7e-keeper 收口：启用 `coc_frame` 时先 submit 终局行动语义，再按专属 form resolve 结算事实，最后调用 `coc_context_session`：`{"operation":"save","label":"终局","close":true}`。

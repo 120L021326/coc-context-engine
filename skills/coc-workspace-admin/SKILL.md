@@ -17,6 +17,8 @@ coc/
 ├── build/extracted/
 ├── references/adventures/索引.md
 ├── saves/context_state.json
+├── saves/events.jsonl
+├── saves/event_index.json
 ├── saves/sessions/<存档 ID>/
 ├── saves/characters/<角色名>.md
 ├── saves/characters/<角色名>/core.md
@@ -47,7 +49,7 @@ python coc/scripts/session_state.py status
 ## 合并规则
 
 - 角色卡：同名时保留双方，先人工比较 HP、SAN、物品和成长标记。
-- `context_state.json`：v4 唯一活动状态；命名存档位于 `saves/sessions/`，不维护 `live.md` 镜像。角色卡兼容扁平 `<角色>.md` 与目录 `<角色>/core.md`。
+- `context_state.json`：v5 单一 lifecycle 与完整当前快照；`events.jsonl` 是活动局追加式事件账本；`event_index.json` 是可由账本重建的结构引用索引。命名存档同时保存三者，不维护 `live.md` 镜像。v4 状态在首次加载或恢复时自动备份并迁移。角色卡兼容扁平 `<角色>.md` 与目录 `<角色>/core.md`。
 - 场末存档：同名时保留双方并添加时间后缀。
 - guide：按模组整体比较；禁止把两种版本的场景文件静默混在一起。
 - 提取文本和正版材料：通过文件大小或哈希核对，避免不完整复制。

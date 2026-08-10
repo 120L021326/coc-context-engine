@@ -1,6 +1,7 @@
-"""Atomic v4 state operations and engine-derived synchronization."""
+"""v5 lifecycle, action-gate, resolution-form, migration, and event storage."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import random
@@ -13,8 +14,9 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from .model import ContextState, PreparationState, phase, unique
+from .model import ContextState, SetupState, WorldState, phase, unique
 from .routing import REQUESTABLE_RULES, select_rule_bundles
+from .state_contract import EFFECT_CONTRACTS, EFFECT_KINDS
 
 
 def _write(path: Path, value: Any) -> None:
@@ -61,17 +63,6 @@ def _list(value: Any, label: str) -> list[str]:
     return unique([str(item) for item in value])
 
 
-def _delta(current: list[str], changes: Any, label: str) -> list[str]:
-    if changes is None:
-        return current
-    if not isinstance(changes, dict):
-        raise ValueError(f"{label} must be an add/remove object")
-    values = set(current)
-    values.update(_list(changes.get("add"), f"{label}.add"))
-    values.difference_update(_list(changes.get("remove"), f"{label}.remove"))
-    return sorted(values, key=str.casefold)
-
-
 def _deep_merge(current: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
     result = deepcopy(current)
     for key, value in patch.items():
@@ -80,6 +71,10 @@ def _deep_merge(current: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any
         else:
             result[key] = deepcopy(value)
     return result
+
+
+def _stable_id(prefix: str, text: str) -> str:
+    return f"{prefix}-{hashlib.sha256(text.encode('utf-8')).hexdigest()[:12]}"
 
 
 def _roll(expr: Any, target: Any = None, difficulty: str = "normal", bonus: Any = 0, penalty: Any = 0) -> dict[str, Any]:
@@ -115,35 +110,25 @@ def _roll(expr: Any, target: Any = None, difficulty: str = "normal", bonus: Any 
 def _derived(character: dict[str, Any]) -> dict[str, Any]:
     attributes = {key: int(value) for key, value in character["attributes"].items()}
     strength_size = attributes["STR"] + attributes["SIZ"]
-    if strength_size <= 64:
-        db, build = "-2", -2
-    elif strength_size <= 84:
-        db, build = "-1", -1
-    elif strength_size <= 124:
-        db, build = "0", 0
-    elif strength_size <= 164:
-        db, build = "1d4", 1
-    elif strength_size <= 204:
-        db, build = "1d6", 2
+    if strength_size <= 64: db, build = "-2", -2
+    elif strength_size <= 84: db, build = "-1", -1
+    elif strength_size <= 124: db, build = "0", 0
+    elif strength_size <= 164: db, build = "1d4", 1
+    elif strength_size <= 204: db, build = "1d6", 2
     else:
         steps = 1 + (strength_size - 205) // 80
         db, build = f"{1 + steps}d6", 2 + steps
     mov = 7 if attributes["STR"] < attributes["SIZ"] and attributes["DEX"] < attributes["SIZ"] else 9 if attributes["STR"] > attributes["SIZ"] and attributes["DEX"] > attributes["SIZ"] else 8
     age = int(character.get("age", 0) or 0)
-    if age >= 40:
-        mov = max(1, mov - min(5, 1 + (age - 40) // 10))
+    if age >= 40: mov = max(1, mov - min(5, 1 + (age - 40) // 10))
     return {
         "half": {key: value // 2 for key, value in attributes.items()},
         "fifth": {key: value // 5 for key, value in attributes.items()},
         "skill_half": {key: int(value) // 2 for key, value in character["skills"].items()},
         "skill_fifth": {key: int(value) // 5 for key, value in character["skills"].items()},
         "hp": (attributes["CON"] + attributes["SIZ"]) // 10,
-        "san": attributes["POW"],
-        "mp": attributes["POW"] // 5,
-        "mov": mov,
-        "db": db,
-        "build": build,
-        "dodge": attributes["DEX"] // 2,
+        "san": attributes["POW"], "mp": attributes["POW"] // 5, "mov": mov,
+        "db": db, "build": build, "dodge": attributes["DEX"] // 2,
     }
 
 
@@ -199,7 +184,9 @@ class StateStore:
         self.coc_root = Path(coc_root).resolve()
         self.saves_dir = self.coc_root / "saves"
         self.state_path = self.saves_dir / "context_state.json"
-        self.preparation_path = self.saves_dir / "preparation_state.json"
+        self.legacy_preparation_path = self.saves_dir / "preparation_state.json"
+        self.events_path = self.saves_dir / "events.jsonl"
+        self.event_index_path = self.saves_dir / "event_index.json"
         self.sessions_dir = self.saves_dir / "sessions"
         self._lock = threading.RLock()
 
@@ -209,21 +196,16 @@ class StateStore:
     def resolve_scene(self, module: str, scene: str, must_exist: bool = True) -> Path:
         root = self.guide_dir(module).resolve()
         path = (root / _name(scene, "scene")).resolve()
-        try:
-            path.relative_to(root)
-        except ValueError as exc:
-            raise ValueError("scene escapes guide directory") from exc
-        if must_exist and not path.is_file():
-            raise FileNotFoundError(f"guide scene does not exist: {scene}")
+        try: path.relative_to(root)
+        except ValueError as exc: raise ValueError("scene escapes guide directory") from exc
+        if must_exist and not path.is_file(): raise FileNotFoundError(f"guide scene does not exist: {scene}")
         return path
 
     def load_manifest(self, module: str) -> dict[str, Any]:
         path = self.guide_dir(module) / "manifest.json"
-        if not path.is_file():
-            raise FileNotFoundError(f"module lacks manifest.json: {module}")
+        if not path.is_file(): raise FileNotFoundError(f"module lacks manifest.json: {module}")
         value = json.loads(path.read_text(encoding="utf-8"))
-        if value.get("schema_version") != 1 or not value.get("entry_scene"):
-            raise ValueError("guide manifest is invalid")
+        if value.get("schema_version") != 1 or not value.get("entry_scene"): raise ValueError("guide manifest is invalid")
         self.resolve_scene(module, value["entry_scene"])
         return value
 
@@ -235,35 +217,272 @@ class StateStore:
     def character_state_path(self, name: str) -> Path:
         return self.saves_dir / "characters" / _name(name, "character") / "state.json"
 
+    def _read_events(self, path: Path | None = None) -> list[dict[str, Any]]:
+        source = path or self.events_path
+        if not source.is_file(): return []
+        result = []
+        for number, line in enumerate(source.read_text(encoding="utf-8").splitlines(), 1):
+            if not line.strip(): continue
+            try: result.append(json.loads(line))
+            except json.JSONDecodeError as exc: raise ValueError(f"event ledger is corrupt at line {number}") from exc
+        return result
+
+    @staticmethod
+    def _event_references(event: dict[str, Any]) -> dict[str, list[str]]:
+        """Build structural references only; narrative strings are never indexed."""
+        characters: set[str] = set()
+        scenes: set[str] = set()
+        entities: set[str] = set()
+        gate = event.get("gate") or {}
+        characters.update(str(value) for value in (gate.get("required_characters") or []))
+        characters.update(str(value) for value in (gate.get("actions_by_character") or {}))
+        scenes.update(str(value) for value in (gate.get("scene_ids") or []))
+
+        def visit(value: Any, parent: str = "") -> None:
+            if isinstance(value, dict):
+                if value.get("type") in {"character", "npc", "scene", "item", "fact", "thread"} and value.get("id"):
+                    ident = str(value["id"]); entities.add(ident)
+                    if value["type"] == "character": characters.add(ident)
+                    if value["type"] == "scene": scenes.add(ident)
+                for key, child in value.items():
+                    if key == "character" and isinstance(child, str): characters.add(child)
+                    elif key in {"scene_id", "origin_scene_id", "destination_scene_id"} and isinstance(child, str): scenes.add(child)
+                    elif key.endswith("_id") and isinstance(child, str): entities.add(child)
+                    visit(child, key)
+            elif isinstance(value, list):
+                for child in value: visit(child, parent)
+
+        visit(event.get("effects") or [])
+        return {"characters": sorted(characters), "scenes": sorted(scenes), "entities": sorted(entities)}
+
+    def _rebuild_event_index(self, ledger_path: Path | None = None, index_path: Path | None = None) -> dict[str, Any]:
+        ledger = ledger_path or self.events_path; index_file = index_path or self.event_index_path
+        entries: list[dict[str, Any]] = []
+        if ledger.is_file():
+            with ledger.open("rb") as handle:
+                while True:
+                    offset = handle.tell(); line = handle.readline()
+                    if not line: break
+                    if not line.strip(): continue
+                    try: event = json.loads(line.decode("utf-8"))
+                    except (UnicodeDecodeError, json.JSONDecodeError) as exc: raise ValueError(f"event ledger is corrupt at byte {offset}") from exc
+                    entries.append({"sequence": int(event.get("sequence", len(entries) + 1)), "event_id": str(event.get("event_id", "")), "offset": offset, "length": len(line), **self._event_references(event)})
+        index = {"schema_version": 1, "ledger_size": ledger.stat().st_size if ledger.is_file() else 0, "entries": entries}
+        _write(index_file, index); return index
+
+    def _event_index(self, ledger_path: Path | None = None, index_path: Path | None = None) -> dict[str, Any]:
+        ledger = ledger_path or self.events_path; index_file = index_path or self.event_index_path
+        size = ledger.stat().st_size if ledger.is_file() else 0
+        if index_file.is_file():
+            try:
+                index = json.loads(index_file.read_text(encoding="utf-8"))
+                if index.get("schema_version") == 1 and int(index.get("ledger_size", -1)) == size: return index
+            except (OSError, ValueError, json.JSONDecodeError):
+                pass
+        return self._rebuild_event_index(ledger, index_file)
+
+    def _replace_events(self, events: list[dict[str, Any]], ledger_path: Path | None = None, index_path: Path | None = None) -> None:
+        ledger = ledger_path or self.events_path; index_file = index_path or self.event_index_path
+        text = "".join(json.dumps(row, ensure_ascii=False, sort_keys=True) + "\n" for row in events)
+        _write_text(ledger, text)
+        self._rebuild_event_index(ledger, index_file)
+
+    def _append_event(self, event: dict[str, Any]) -> None:
+        self.events_path.parent.mkdir(parents=True, exist_ok=True)
+        encoded = (json.dumps(event, ensure_ascii=False, sort_keys=True) + "\n").encode("utf-8")
+        with self.events_path.open("ab") as handle:
+            offset = handle.tell(); handle.write(encoded); handle.flush(); os.fsync(handle.fileno())
+        try:
+            index = self._event_index()
+            # _event_index may already include the just-appended line after rebuilding.
+            if not index["entries"] or int(index["entries"][-1]["offset"]) != offset:
+                index["entries"].append({"sequence": int(event.get("sequence", len(index["entries"]) + 1)), "event_id": str(event.get("event_id", "")), "offset": offset, "length": len(encoded), **self._event_references(event)})
+            index["ledger_size"] = self.events_path.stat().st_size; _write(self.event_index_path, index)
+        except OSError:
+            # The ledger is authoritative; a missing/stale derived index is rebuilt on demand.
+            self.event_index_path.unlink(missing_ok=True)
+
+    def relevant_events(self, reference_ids: set[str], *, recent: int = 12) -> list[dict[str, Any]]:
+        index = self._event_index(); entries = index.get("entries", [])
+        selected: list[dict[str, Any]] = []
+        for entry in entries:
+            refs = set(entry.get("characters", [])) | set(entry.get("scenes", [])) | set(entry.get("entities", []))
+            if refs.intersection(reference_ids): selected.append(entry)
+        selected_ids = {int(row["sequence"]) for row in selected}
+        if recent > 0:
+            selected.extend(row for row in entries[-recent:] if int(row["sequence"]) not in selected_ids)
+        selected.sort(key=lambda row: int(row["sequence"]))
+        if not self.events_path.is_file(): return []
+        result: list[dict[str, Any]] = []
+        with self.events_path.open("rb") as handle:
+            for entry in selected:
+                handle.seek(int(entry["offset"])); line = handle.read(int(entry["length"]))
+                result.append(json.loads(line.decode("utf-8")))
+        return result
+
+    def _backup_v4(self, path: Path) -> None:
+        backup = path.with_name(path.stem + ".v4-backup" + path.suffix)
+        if not backup.exists(): shutil.copy2(path, backup)
+
+    def _migrate_v4(self, raw: dict[str, Any], *, source_path: Path | None = None) -> tuple[ContextState, list[dict[str, Any]]]:
+        if source_path and source_path.is_file(): self._backup_v4(source_path)
+        module = str(raw.get("module", ""))
+        characters = unique(raw.get("characters", []))
+        whereabouts: dict[str, dict[str, Any]] = {}
+        for name in characters:
+            transit = (raw.get("transits") or {}).get(name)
+            if isinstance(transit, dict):
+                whereabouts[name] = {
+                    "status": "traveling", "origin_scene_id": str(transit.get("from") or (raw.get("locations") or {}).get(name, "")),
+                    "destination_scene_id": str(transit.get("to", "")), "progress_ticks": int(transit.get("progress", 0)),
+                    "required_ticks": int(transit.get("required", 1)), "position_note": str((raw.get("positions") or {}).get(name, "途中")),
+                }
+            else:
+                whereabouts[name] = {"status": "at_scene", "scene_id": str((raw.get("locations") or {}).get(name, "")), "position_note": str((raw.get("positions") or {}).get(name, "场景内（未细分）"))}
+        scenes = {
+            scene: {"status": "active", "phase": row.get("phase", "exploration"), "npc_ids": row.get("npcs", []), "summary": row.get("summary", ""), "rule_bundle_ids": row.get("rules", [])}
+            for scene, row in (raw.get("scenes") or {}).items() if isinstance(row, dict)
+        }
+        for scene, summary in (raw.get("scene_history") or {}).items():
+            scenes.setdefault(scene, {"status": "inactive", "phase": "exploration", "npc_ids": [], "summary": str(summary), "rule_bundle_ids": []})
+        world_facts: dict[str, dict[str, Any]] = {}
+        beliefs: dict[str, dict[str, Any]] = {name: {} for name in characters}
+        facts = raw.get("facts") or {}
+        for text in facts.get("known_clues", []):
+            ident = _stable_id("legacy-fact", str(text))
+            world_facts[ident] = {"statement": str(text), "subject_refs": [], "visibility": "shared", "source_event_id": "migration-v4"}
+            for name in characters:
+                beliefs[name][ident] = {"statement": str(text), "stance": "believes", "source_event_id": "migration-v4"}
+        for text in facts.get("unrevealed", []):
+            ident = _stable_id("legacy-fact", str(text))
+            world_facts[ident] = {"statement": str(text), "subject_refs": [], "visibility": "keeper_only", "source_event_id": "migration-v4"}
+        for name, rows in (raw.get("knowledge") or {}).items():
+            if name not in beliefs: continue
+            for text in rows or []:
+                ident = _stable_id(f"legacy-belief-{name}", str(text))
+                beliefs[name][ident] = {"statement": str(text), "stance": "believes", "source_event_id": "migration-v4"}
+        threads = {
+            _stable_id("legacy-thread", str(text)): {"summary": str(text), "related_refs": [], "source_event_id": "migration-v4"}
+            for text in facts.get("pending", [])
+        }
+        gates: dict[str, dict[str, Any]] = {}
+        for gate_id, old in (raw.get("pending_beats") or {}).items():
+            required = unique(old.get("participants", []))
+            actions = deepcopy(old.get("declarations") or {})
+            checks: dict[str, dict[str, Any]] = {}
+            for check_id, check in (old.get("checks") or {}).items():
+                if not isinstance(check, dict): continue
+                allowed = {"kind", "actors", "trigger", "purpose", "hidden", "ability", "stakes", "expression", "total", "detail", "target", "difficulty", "level", "passed"}
+                frozen = {key: deepcopy(value) for key, value in check.items() if key in allowed}
+                if "expression" not in frozen and check.get("dice"): frozen["expression"] = str(check["dice"])
+                checks[str(check_id)] = frozen
+            status = "collecting_actions" if set(required).difference(actions) else "ready_to_resolve"
+            gates[str(gate_id)] = {
+                "status": status, "clock_scope": "global" if old.get("mode") == "global" else "local",
+                "required_characters": required, "actions_by_character": actions, "checks_by_id": checks,
+                "events": deepcopy(old.get("causes") or []), "scene_ids": unique(old.get("scenes", [])),
+                "rule_bundle_ids": unique(old.get("rules_needed", [])), "resolution_form": None,
+            }
+        mechanics = raw.get("character_states") or {}
+        eligibility = {
+            name: {"can_act": bool(row.get("can_act", True)), "reason": str(row.get("reason", "")), "restore_at_tick": row.get("until_tick")}
+            for name, row in (raw.get("eligibility") or {}).items()
+        }
+        countdowns = {
+            str(ident): {"remaining_ticks": int(row.get("remaining_ticks", row.get("remaining", 0))), "scope": deepcopy(row.get("scope") or {"type": "global"})}
+            for ident, row in ((raw.get("timeline") or {}).get("countdowns") or {}).items() if isinstance(row, dict) and int(row.get("remaining_ticks", row.get("remaining", 0)) or 0) > 0
+        }
+        world = WorldState(
+            module_id=module, characters=characters, character_whereabouts=whereabouts, scene_records=scenes,
+            world_facts=world_facts, character_beliefs=beliefs, open_story_threads=threads,
+            item_placements=deepcopy(raw.get("items") or {}), character_mechanics=mechanics,
+            action_eligibility=eligibility, global_clock={"tick": int((raw.get("timeline") or {}).get("tick", 0)), "countdowns": countdowns},
+            pending_action_gates=gates, dialogue_cursor=deepcopy(raw.get("dialogue") or {}),
+        ).normalized()
+        imported: list[dict[str, Any]] = []
+        for seq, beat in enumerate(raw.get("recent_beats") or [], 1):
+            imported.append({"schema_version": 1, "sequence": seq, "event_id": str(beat.get("id", f"legacy-{seq}")), "kind": "imported_v4_event", "legacy_payload": deepcopy(beat), "effects": [], "created_at": datetime.now().astimezone().isoformat(timespec="seconds")})
+        state = ContextState(state_version=1, lifecycle_state="active", world=world, event_cursor=len(imported))
+        for gate_id, gate in state.world.pending_action_gates.items():
+            if gate["status"] == "ready_to_resolve":
+                gate["resolution_form"] = self._form(state, gate_id, gate, form_state_version=state.state_version)
+        return state, imported
+
+    def _migrate_legacy_preparation(self) -> ContextState | None:
+        if not self.legacy_preparation_path.is_file(): return None
+        raw = json.loads(self.legacy_preparation_path.read_text(encoding="utf-8"))
+        self._backup_v4(self.legacy_preparation_path)
+        setup = SetupState(
+            module_id=str(raw.get("module", "")), characters=raw.get("characters", []),
+            character_creation_active=bool(raw.get("character_creation_active", False)), character_draft=deepcopy(raw.get("character_draft") or {}),
+            dialogue_cursor=deepcopy(raw.get("dialogue") or {}),
+        )
+        state = ContextState(state_version=1, lifecycle_state="preparing", setup=setup)
+        self.save(state)
+        self.legacy_preparation_path.unlink(missing_ok=True)
+        return state
+
+    def load_state(self) -> ContextState:
+        with self._lock:
+            if not self.state_path.is_file():
+                migrated = self._migrate_legacy_preparation()
+                return migrated or ContextState()
+            raw = json.loads(self.state_path.read_text(encoding="utf-8"))
+            if raw.get("schema_version") == 4:
+                state, events = self._migrate_v4(raw, source_path=self.state_path)
+                self._replace_events(events)
+                self.save(state)
+                self.legacy_preparation_path.unlink(missing_ok=True)
+                return state
+            state = ContextState.from_dict(raw)
+            events = self._read_events()
+            tail = [event for event in events if int(event.get("sequence", 0)) > state.event_cursor]
+            for event in tail:
+                if not state.is_active or not state.world: raise ValueError("event ledger tail exists without an active world")
+                self._apply_event_replay(state.world, event)
+                state.event_cursor = int(event["sequence"])
+                state.state_version = max(state.state_version, int(event.get("state_version_after", state.state_version)))
+            if tail: self.save(state)
+            return state
+
     def load_active(self) -> ContextState | None:
-        return ContextState.from_dict(json.loads(self.state_path.read_text(encoding="utf-8"))) if self.state_path.is_file() else None
+        state = self.load_state()
+        return state if state.is_active else None
+
+    def load_preparation(self) -> SetupState | None:
+        state = self.load_state()
+        return state.setup if state.lifecycle_state == "preparing" else None
 
     def require_active(self) -> ContextState:
-        state = self.load_active()
-        if state is None:
-            raise ValueError("there is no active session")
+        state = self.load_state()
+        if not state.is_active: raise ValueError("lifecycle_state must be active")
         return state
 
     def save(self, state: ContextState) -> ContextState:
         _write(self.state_path, state.to_dict())
         return state
 
-    def load_preparation(self) -> PreparationState | None:
-        return PreparationState.from_dict(json.loads(self.preparation_path.read_text(encoding="utf-8"))) if self.preparation_path.is_file() else None
-
-    def _save_preparation(self, preparation: PreparationState) -> None:
-        _write(self.preparation_path, preparation.to_dict())
+    def _commit_state(self, state: ContextState) -> ContextState:
+        state.next_version()
+        if state.is_active and state.world:
+            for gate in state.world.pending_action_gates.values():
+                form = gate.get("resolution_form")
+                if isinstance(form, dict):
+                    form["state_version"] = state.state_version
+                    form["form_hash"] = self._form_digest(form)
+        return self.save(state)
 
     def bind_dialogue_session(self, session_id: str) -> None:
-        state = self.load_active()
-        if state and state.dialogue["session_id"] != session_id:
-            state.dialogue = {"session_id": session_id, "floor_turn": 0, "committed_turn": 0}
-            self.save(state)
+        state = self.load_state()
+        cursor = state.world.dialogue_cursor if state.is_active and state.world else state.setup.dialogue_cursor if state.setup else None
+        if cursor is not None and cursor["session_id"] != session_id:
+            cursor.update(session_id=session_id, floor_turn=0, committed_turn=0)
+            self._commit_state(state)
 
     def catalog(self, kinds: Any) -> dict[str, Any]:
+        if self.load_state().lifecycle_state != "idle": raise ValueError("catalog requires lifecycle_state=idle")
         selected = _list(kinds, "kinds")
-        if not selected or not set(selected) <= {"modules", "characters", "saves"}:
-            raise ValueError("kinds must be a non-empty subset of modules, characters, saves")
+        if not selected or not set(selected) <= {"modules", "characters", "saves"}: raise ValueError("kinds must be a non-empty subset of modules, characters, saves")
         result: dict[str, Any] = {}
         if "modules" in selected:
             result["modules"] = []
@@ -273,585 +492,507 @@ class StateStore:
                     if path.is_dir():
                         manifest = self.load_manifest(path.name)
                         result["modules"].append({"id": path.name, "title": manifest.get("title", path.name), "player_summary": manifest.get("player_summary", "")})
-                except (ValueError, FileNotFoundError, json.JSONDecodeError):
-                    pass
+                except (ValueError, FileNotFoundError, json.JSONDecodeError): pass
         if "characters" in selected:
             root = self.saves_dir / "characters"
-            result["characters"] = [
-                {"name": path.stem if path.is_file() else path.name, "has_core": path.is_file() or (path / "core.md").is_file()}
-                for path in sorted(root.iterdir() if root.is_dir() else [], key=lambda item: item.name.casefold())
-                if path.is_dir() or path.suffix.lower() == ".md"
-            ]
+            result["characters"] = [{"name": path.stem if path.is_file() else path.name, "has_core": path.is_file() or (path / "core.md").is_file()} for path in sorted(root.iterdir() if root.is_dir() else [], key=lambda item: item.name.casefold()) if path.is_dir() or path.suffix.lower() == ".md"]
         if "saves" in selected:
             result["saves"] = []
             for path in sorted(self.sessions_dir.iterdir() if self.sessions_dir.is_dir() else [], key=lambda item: item.name, reverse=True):
                 try:
                     manifest = json.loads((path / "manifest.json").read_text(encoding="utf-8"))
-                    state = ContextState.from_dict(json.loads((path / "context_state.json").read_text(encoding="utf-8")))
-                    result["saves"].append({"id": manifest["id"], "label": manifest["label"], "module": state.module, "characters": state.characters, "saved_at": manifest["saved_at"]})
-                except Exception:
-                    pass
+                    raw = json.loads((path / "context_state.json").read_text(encoding="utf-8"))
+                    if raw.get("schema_version") == 4:
+                        module, characters = raw.get("module", ""), raw.get("characters", [])
+                    else:
+                        parsed = ContextState.from_dict(raw); module, characters = parsed.world.module_id, parsed.world.characters
+                    result["saves"].append({"id": manifest["id"], "label": manifest["label"], "module": module, "characters": characters, "saved_at": manifest["saved_at"]})
+                except Exception: pass
         return {**result, "next_step": "show_catalog"}
 
-    def _select(self, preparation: PreparationState, module: Any, characters: Any) -> None:
+    def _select(self, setup: SetupState, module: Any, characters: Any) -> None:
         if module is not None:
-            preparation.module = _name(module, "module")
-            self.load_manifest(preparation.module)
+            setup.module_id = _name(module, "module"); self.load_manifest(setup.module_id)
         if characters is not None:
-            preparation.characters = [_name(name, "character") for name in _list(characters, "characters")]
-            for name in preparation.characters:
-                if not self.character_core_path(name).is_file():
-                    raise FileNotFoundError(f"character card does not exist: {name}")
+            setup.characters = [_name(name, "character") for name in _list(characters, "characters")]
+            for name in setup.characters:
+                if not self.character_core_path(name).is_file(): raise FileNotFoundError(f"character card does not exist: {name}")
 
     def _finalize_character(self, value: Any) -> tuple[str, dict[str, Any]]:
-        if not isinstance(value, dict):
-            raise ValueError("character must be an object")
-        character = deepcopy(value)
-        name = _name(character.get("name"), "character")
-        attributes = character.get("attributes")
-        required_attributes = {"STR", "CON", "SIZ", "DEX", "APP", "INT", "POW", "EDU"}
-        if not isinstance(attributes, dict) or set(attributes) != required_attributes:
-            raise ValueError("character.attributes must contain exactly STR, CON, SIZ, DEX, APP, INT, POW, EDU")
-        if not str(character.get("occupation", "")).strip() or not isinstance(character.get("skills"), dict):
-            raise ValueError("character requires occupation and skills")
-        if not isinstance(character.get("background"), dict) or len([value for value in character["background"].values() if str(value).strip()]) < 2:
-            raise ValueError("character requires at least two non-empty background entries")
-        if not isinstance(character.get("equipment"), list):
-            raise ValueError("character requires equipment array")
-        root = self.saves_dir / "characters"
-        target = root / name
-        if target.exists() or (root / f"{name}.md").exists():
-            raise FileExistsError(f"character already exists and will not be overwritten: {name}")
-        character["name"] = name
-        derived = _derived(character)
-        root.mkdir(parents=True, exist_ok=True)
+        if not isinstance(value, dict): raise ValueError("character must be an object")
+        character = deepcopy(value); name = _name(character.get("name"), "character")
+        required = {"STR", "CON", "SIZ", "DEX", "APP", "INT", "POW", "EDU"}
+        if not isinstance(character.get("attributes"), dict) or set(character["attributes"]) != required: raise ValueError("character.attributes must contain exactly STR, CON, SIZ, DEX, APP, INT, POW, EDU")
+        if not str(character.get("occupation", "")).strip() or not isinstance(character.get("skills"), dict): raise ValueError("character requires occupation and skills")
+        if not isinstance(character.get("background"), dict) or len([v for v in character["background"].values() if str(v).strip()]) < 2: raise ValueError("character requires at least two non-empty background entries")
+        if not isinstance(character.get("equipment"), list): raise ValueError("character requires equipment array")
+        root, target = self.saves_dir / "characters", self.saves_dir / "characters" / name
+        if target.exists() or (root / f"{name}.md").exists(): raise FileExistsError(f"character already exists and will not be overwritten: {name}")
+        character["name"] = name; derived = _derived(character); root.mkdir(parents=True, exist_ok=True)
         temporary = Path(tempfile.mkdtemp(dir=root, prefix=".character."))
         try:
             _write_text(temporary / "core.md", _render_character(character, derived))
-            state = {"schema_version": 4, "name": name, "stats": {"hp": derived["hp"], "san": derived["san"], "mp": derived["mp"], "luck": int(character["luck"])}, "conditions": [], "notes": [], "derived": derived}
-            _write(temporary / "state.json", state)
+            _write(temporary / "state.json", {"schema_version": 5, "name": name, "stats": {"hp": derived["hp"], "san": derived["san"], "mp": derived["mp"], "luck": int(character["luck"])}, "conditions": [], "notes": [], "derived": derived})
             os.replace(temporary, target)
         finally:
-            if temporary.exists():
-                shutil.rmtree(temporary)
+            if temporary.exists(): shutil.rmtree(temporary)
         return name, derived
 
     def setup(self, operation: str, module: Any = None, characters: Any = None, patch: Any = None, character: Any = None, add_to_session: Any = None, dialogue_turn: int = 0, dialogue_session_id: str = "") -> dict[str, Any]:
         with self._lock:
-            if self.load_active():
-                raise ValueError("an active session already exists")
-            preparation = self.load_preparation() or PreparationState()
-            preparation.dialogue = {"session_id": dialogue_session_id, "floor_turn": dialogue_turn, "committed_turn": dialogue_turn}
-            if operation == "select":
-                self._select(preparation, module, characters)
-                self._save_preparation(preparation)
-                return {"lifecycle": "preparing", "next_step": "complete_setup", "missing": preparation.missing, "preparation": preparation.to_dict()}
-            if operation == "begin_character":
-                preparation.character_creation_active = True
-                preparation.character_draft = {}
-                self._save_preparation(preparation)
-                return {"lifecycle": "preparing", "next_step": "collect_character", "missing": ["character"], "preparation": preparation.to_dict()}
-            if operation == "update_character":
-                if not preparation.character_creation_active:
-                    raise ValueError("begin_character must be called before update_character")
-                if not isinstance(patch, dict) or not patch:
-                    raise ValueError("update_character requires a non-empty patch")
-                preparation.character_draft = _deep_merge(preparation.character_draft, patch)
-                self._save_preparation(preparation)
-                return {"lifecycle": "preparing", "next_step": "continue_character", "character_draft": preparation.character_draft}
-            if operation == "finalize_character":
-                if not preparation.character_creation_active:
-                    raise ValueError("begin_character must be called before finalize_character")
+            state = self.load_state()
+            if state.lifecycle_state == "active": raise ValueError("setup is unavailable while lifecycle_state=active")
+            if state.lifecycle_state == "idle": state = ContextState(state_version=state.state_version, lifecycle_state="preparing", setup=SetupState())
+            setup = state.setup
+            setup.dialogue_cursor = {"session_id": dialogue_session_id, "floor_turn": dialogue_turn, "committed_turn": dialogue_turn}
+            if operation == "select": self._select(setup, module, characters); next_step = "complete_setup"
+            elif operation == "begin_character": setup.character_creation_active = True; setup.character_draft = {}; next_step = "collect_character"
+            elif operation == "update_character":
+                if not setup.character_creation_active: raise ValueError("begin_character must be called before update_character")
+                if not isinstance(patch, dict) or not patch: raise ValueError("update_character requires a non-empty patch")
+                setup.character_draft = _deep_merge(setup.character_draft, patch); next_step = "continue_character"
+            elif operation == "finalize_character":
+                if not setup.character_creation_active: raise ValueError("begin_character must be called before finalize_character")
                 name, derived = self._finalize_character(character)
-                if bool(add_to_session):
-                    preparation.characters = unique(preparation.characters + [name])
-                preparation.character_creation_active = False
-                preparation.character_draft = {}
-                self._save_preparation(preparation)
-                return {"lifecycle": "preparing", "next_step": "complete_setup", "created_character": name, "derived": derived, "missing": preparation.missing, "preparation": preparation.to_dict()}
-            if operation != "start":
-                raise ValueError("unknown setup operation")
-            self._select(preparation, module, characters)
-            if preparation.missing:
-                raise ValueError("cannot start; missing " + ", ".join(preparation.missing))
-            entry = self.load_manifest(preparation.module)["entry_scene"]
-            character_states: dict[str, Any] = {}
-            for name in preparation.characters:
-                path = self.character_state_path(name)
-                if path.is_file():
-                    try:
-                        character_states[name] = json.loads(path.read_text(encoding="utf-8"))
-                    except json.JSONDecodeError:
-                        character_states[name] = {}
-            state = ContextState(
-                module=preparation.module,
-                characters=preparation.characters,
-                locations={name: entry for name in preparation.characters},
-                positions={name: "场景入口" for name in preparation.characters},
-                scenes={entry: {"phase": "exploration", "npcs": [], "summary": "", "rules": []}},
-                character_states=character_states,
-                dialogue=preparation.dialogue,
-            )
-            self.save(state)
-            self.preparation_path.unlink(missing_ok=True)
-            return {"lifecycle": "active", "next_step": "narrate_opening", "state": state.to_dict()}
+                if bool(add_to_session): setup.characters = unique(setup.characters + [name])
+                setup.character_creation_active = False; setup.character_draft = {}; self._commit_state(state)
+                return {"lifecycle_state": "preparing", "next_step": "complete_setup", "created_character": name, "derived": derived, "missing": setup.missing, "setup": setup.to_dict()}
+            elif operation == "start":
+                self._select(setup, module, characters)
+                if setup.character_creation_active: raise ValueError("cannot start while character creation is unfinished")
+                if setup.missing: raise ValueError("cannot start; missing " + ", ".join(setup.missing))
+                entry = self.load_manifest(setup.module_id)["entry_scene"]
+                mechanics: dict[str, Any] = {}
+                for name in setup.characters:
+                    path = self.character_state_path(name)
+                    try: mechanics[name] = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+                    except json.JSONDecodeError: mechanics[name] = {}
+                world = WorldState(
+                    module_id=setup.module_id, characters=setup.characters,
+                    character_whereabouts={name: {"status": "at_scene", "scene_id": entry, "position_note": "场景入口"} for name in setup.characters},
+                    scene_records={entry: {"status": "active", "phase": "exploration", "npc_ids": [], "summary": "", "rule_bundle_ids": []}},
+                    character_mechanics=mechanics, dialogue_cursor=setup.dialogue_cursor,
+                )
+                state.lifecycle_state = "active"; state.setup = None; state.world = world; state.event_cursor = 0
+                self.events_path.unlink(missing_ok=True); self.event_index_path.unlink(missing_ok=True); self.legacy_preparation_path.unlink(missing_ok=True); self._commit_state(state)
+                return {"lifecycle_state": "active", "next_step": "narrate_opening", "state": state.to_dict()}
+            else: raise ValueError("unknown setup operation")
+            self._commit_state(state)
+            return {"lifecycle_state": "preparing", "next_step": next_step, "missing": setup.missing, "setup": setup.to_dict()}
 
-    def _actions(self, state: ContextState, rows: Any) -> dict[str, dict[str, Any]]:
+    def _actions(self, world: WorldState, rows: Any) -> dict[str, dict[str, Any]]:
         result: dict[str, dict[str, Any]] = {}
         for row in rows or []:
             character, kind = _name(row.get("character"), "character"), str(row.get("kind", ""))
-            if character not in state.characters or character in result or kind not in {"act", "pass", "travel"}:
-                raise ValueError("action is invalid, duplicate, or has an unknown character")
-            if character not in state.eligible():
-                raise ValueError(f"{character} cannot act: {state.eligibility[character]['reason'] or 'state restriction'}")
+            if character not in world.characters or character in result or kind not in {"act", "pass", "travel"}: raise ValueError("action is invalid, duplicate, or has an unknown character")
+            if not world.action_eligibility[character]["can_act"]: raise ValueError(f"{character} cannot act: {world.action_eligibility[character]['reason'] or 'state restriction'}")
             action = deepcopy(row)
             if kind == "travel":
-                destination = _name(action["travel"]["to"], "travel destination")
-                self.resolve_scene(state.module, destination)
-                action["travel"]["to"] = destination
-                previous = state.transits.get(character)
-                if previous and previous["to"] != destination:
-                    raise ValueError("a character already in transit must continue to the same destination")
+                destination = _name(action["travel"]["to"], "travel destination"); self.resolve_scene(world.module_id, destination); action["travel"]["to"] = destination
+                current = world.character_whereabouts[character]
+                if current["status"] == "traveling" and current["destination_scene_id"] != destination: raise ValueError("a traveling character must continue toward the same destination")
             result[character] = action
         return result
 
-    def _scope(self, state: ContextState, scope: Any) -> tuple[set[str], set[str]]:
-        if not isinstance(scope, dict) or scope.get("type") not in {"characters", "scenes", "global"}:
-            raise ValueError("event must declare a valid scope")
-        if scope["type"] == "global":
-            return set(state.eligible()), set(state.scenes)
+    def _scope(self, world: WorldState, scope: Any) -> tuple[set[str], set[str]]:
+        if not isinstance(scope, dict) or scope.get("type") not in {"characters", "scenes", "global"}: raise ValueError("event must declare a valid scope")
+        if scope["type"] == "global": return set(world.eligible_characters()), set(world.referenced_scene_ids())
         ids = _list(scope.get("ids"), "scope.ids")
-        if not ids:
-            raise ValueError("event scope requires ids")
+        if not ids: raise ValueError("event scope requires ids")
         if scope["type"] == "characters":
-            if not set(ids) <= set(state.characters):
-                raise ValueError("event scope has an unknown character")
-            return set(ids) & set(state.eligible()), {state.locations[name] for name in ids}
-        if not set(ids) <= set(state.scenes):
-            raise ValueError("event scope has an unloaded scene")
-        return {name for name in state.eligible() if state.locations[name] in ids}, set(ids)
+            if not set(ids) <= set(world.characters): raise ValueError("event scope has an unknown character")
+            return set(ids) & set(world.eligible_characters()), {world.character_scene(name) for name in ids}
+        if not set(ids) <= set(world.scene_records): raise ValueError("event scope has an unknown scene")
+        return {name for name in world.eligible_characters() if world.character_scene(name) in ids}, set(ids)
 
-    def _make(self, state: ContextState, actions: dict[str, Any], checks: Any, events: Any, rules_needed: list[str]) -> dict[str, Any]:
-        global_mode = state.timed()
-        people, scenes = (set(state.eligible()), set(state.scenes)) if global_mode else (set(), set())
-        causes: list[dict[str, Any]] = []
-        for event in events or []:
-            event_people, event_scenes = self._scope(state, event["scope"])
-            causes.append(deepcopy(event))
-            if event.get("response_required", True):
-                people |= event_people
-                scenes |= event_scenes
-        for check in checks or []:
-            actors = set(_list(check.get("actors"), "checks.actors"))
-            if not actors <= set(state.characters):
-                raise ValueError("check has an unknown actor")
-            if check["trigger"] == "declared":
-                if not actors <= set(actions):
-                    raise ValueError("declared checks require actions from every actor")
-                people |= actors & set(state.eligible())
-            scenes |= {state.locations[name] for name in actors}
-        for character, action in actions.items():
-            if action["kind"] == "travel":
-                people.add(character)
-                scenes.add(state.locations[character])
-        mode = "global" if global_mode else "scoped" if people else "free"
-        if mode == "free":
-            people = set(actions)
-        suffix = str(state.timeline["tick"] + 1) if global_mode else datetime.now().strftime("%Y%m%d%H%M%S%f")
-        return {"id": f"{'global' if global_mode else 'beat'}-{suffix}", "mode": mode, "participants": sorted(people), "scenes": sorted(scenes), "declarations": {}, "checks": {}, "causes": causes, "rules_needed": rules_needed, "context_ready": False}
-
-    @staticmethod
-    def _conflicts(state: ContextState, beat: dict[str, Any]) -> None:
-        if beat["mode"] == "global":
-            return
-        people, scenes = set(beat["participants"]), set(beat["scenes"])
-        for other in state.pending_beats.values():
-            if other.get("mode") == "global" or people & set(other.get("participants", [])) or scenes & set(other.get("scenes", [])):
-                raise ValueError("local synchronization overlaps a pending beat")
-
-    def _checks(self, rows: Any, old: dict[str, Any]) -> dict[str, Any]:
-        result = dict(old)
+    def _checks(self, rows: Any, existing: dict[str, Any]) -> dict[str, Any]:
+        result = dict(existing)
         for row in rows or []:
             ident = _name(row.get("id"), "check ID")
-            if ident in result:
-                raise ValueError("check ID already exists; reuse the saved result instead of rerolling")
+            if ident in result: raise ValueError("check ID already exists; reuse the saved result instead of rerolling")
             kind = row["kind"]
             roll = _roll(row["dice"], row.get("target") if kind == "ability" else None, row.get("difficulty", "normal"), row.get("bonus", 0), row.get("penalty", 0))
-            roll.update({key: deepcopy(value) for key, value in row.items() if key != "id"})
-            result[ident] = roll
+            roll.update({key: deepcopy(row[key]) for key in ("kind", "actors", "trigger", "purpose", "hidden", "ability", "stakes") if key in row}); result[ident] = roll
         return result
 
-    def _rulings(self, state: ContextState, value: Any, allowed: set[str]) -> list[dict[str, Any]]:
-        result: list[dict[str, Any]] = []
-        for row in value or []:
-            character = _name(row.get("character"), "ruling character")
-            if character not in state.characters or character not in allowed:
-                raise ValueError("ruling character does not belong to this resolution")
-            result.append(deepcopy(row))
-        return result
-
-    def _apply_items(self, state: ContextState, changes: list[dict[str, Any]], declarations: dict[str, Any]) -> None:
-        acting = {name for name, action in declarations.items() if action["kind"] != "pass"}
-        for change in changes:
-            operation, item_id = change["operation"], _name(change["item_id"], "item ID")
-            current = state.items.get(item_id)
-            if operation == "acquire":
-                character, source = change["character"], change["from_scene"]
-                if character not in acting or state.locations.get(character) != source:
-                    raise ValueError("acquire requires an acting character currently in from_scene")
-                if current and current.get("holder") != {"type": "scene", "id": source}:
-                    raise ValueError("item is not available in from_scene")
-                state.items[item_id] = {"label": change["label"], "holder": {"type": "character", "id": character}}
-            elif operation == "transfer":
-                source, target = change["from_character"], change["to_character"]
-                if source not in acting or state.locations.get(source) != state.locations.get(target):
-                    raise ValueError("transfer requires the holder to act while both characters share a scene")
-                if not current or current.get("holder") != {"type": "character", "id": source}:
-                    raise ValueError("from_character does not hold the item")
-                current["holder"] = {"type": "character", "id": target}
-            elif operation == "drop":
-                character, target = change["character"], change["to_scene"]
-                if character not in acting or state.locations.get(character) != target:
-                    raise ValueError("drop requires the holder to act in to_scene")
-                if not current or current.get("holder") != {"type": "character", "id": character}:
-                    raise ValueError("character does not hold the item")
-                current["holder"] = {"type": "scene", "id": target}
-            else:
-                character = change["character"]
-                if character not in acting or not current or current.get("holder") != {"type": "character", "id": character}:
-                    raise ValueError("consume requires an acting current holder")
-                del state.items[item_id]
-
-    def _apply_travel(self, state: ContextState, beat: dict[str, Any], results: Any) -> list[dict[str, Any]]:
-        travel_actions = {name: action for name, action in beat["declarations"].items() if action["kind"] == "travel"}
-        rows = results or []
-        if len(rows) != len(travel_actions):
-            raise ValueError("resolution needs exactly one travel_result for every travel action")
-        by_character: dict[str, dict[str, Any]] = {}
-        for row in rows:
-            character = row["character"]
-            if character not in travel_actions or character in by_character:
-                raise ValueError("travel_result has an unknown or duplicate character")
-            by_character[character] = row
-        for character, action in travel_actions.items():
-            row = by_character[character]
-            destination = action["travel"]["to"]
-            status = row["status"]
-            if status in {"arrived", "in_transit"} and row["destination"] != destination:
-                raise ValueError("travel_result.destination must equal action.travel.to")
-            previous = state.transits.get(character)
-            required = int(action["travel"].get("required_ticks") or (previous or {}).get("required") or 1)
-            progress = int((previous or {}).get("progress", 0)) + (1 if beat["mode"] == "global" else required)
-            if status == "arrived":
-                if beat["mode"] == "global" and progress < required:
-                    raise ValueError("timed travel cannot arrive before required_ticks")
-                self.resolve_scene(state.module, destination)
-                state.locations[character] = destination
-                state.positions[character] = row["position"]
-                state.transits.pop(character, None)
-                state.scenes.setdefault(destination, {"phase": "exploration", "npcs": [], "summary": "", "rules": []})
-            elif status == "blocked":
-                state.positions[character] = row["position"]
-                state.transits.pop(character, None)
-            else:
-                if "required_ticks" not in action["travel"] and not previous:
-                    raise ValueError("in_transit requires action.travel.required_ticks")
-                if progress >= required:
-                    raise ValueError("travel has reached required_ticks; resolve it as arrived or blocked")
-                state.positions[character] = row["position"]
-                state.transits[character] = {"from": state.locations[character], "to": destination, "progress": progress, "required": required}
-        return deepcopy(rows)
-
-    def _resolve(self, state: ContextState, beat: dict[str, Any], resolution: Any, turn: int) -> ContextState:
-        next_state = deepcopy(state)
-        outcomes = resolution["outcomes"]
-        check_actors = {name for check in beat.get("checks", {}).values() for name in check.get("actors", [])}
-        allowed = set(beat["participants"]) | set(beat["declarations"]) | check_actors
-        if not set(outcomes) <= allowed or not set(beat["declarations"]) <= set(outcomes):
-            raise ValueError("outcomes must cover every submitted action and no unrelated character")
-        rulings = self._rulings(next_state, resolution.get("rulings"), allowed)
-        for key in ("known_clues", "unrevealed", "pending"):
-            next_state.facts[key] = _delta(next_state.facts[key], (resolution.get("facts") or {}).get(key), f"facts.{key}")
-        for character, changes in (resolution.get("knowledge") or {}).items():
-            if character not in allowed:
-                raise ValueError("knowledge contains an unrelated character")
-            next_state.knowledge[character] = _delta(next_state.knowledge[character], changes, f"knowledge.{character}")
-
-        travel_results = self._apply_travel(next_state, beat, resolution.get("travel_results"))
-        travel_characters = {name for name, action in beat["declarations"].items() if action["kind"] == "travel"}
-        for character, position in (resolution.get("position_updates") or {}).items():
-            if character not in allowed or character in travel_characters:
-                raise ValueError("position_updates only accepts a resolved non-travel character")
-            next_state.positions[character] = str(position)
-
-        character_updates = resolution.get("character_updates") or {}
-        for character, update in character_updates.items():
-            if character not in allowed:
-                raise ValueError("character_updates contains an unrelated character")
-            current = next_state.character_states[character]
-            current["stats"].update({key: int(value) for key, value in (update.get("stats") or {}).items()})
-            current["conditions"] = _delta(current["conditions"], update.get("conditions"), "conditions")
-            current["notes"] = _delta(current["notes"], update.get("notes"), "notes")
-
-        item_changes = deepcopy(resolution.get("item_changes") or [])
-        self._apply_items(next_state, item_changes, beat["declarations"])
-
-        travel_destinations = {action["travel"]["to"] for action in beat["declarations"].values() if action["kind"] == "travel"}
-        for scene, update in (resolution.get("scenes") or {}).items():
-            if scene not in set(next_state.scenes) | travel_destinations:
-                raise ValueError("scene update targets an unrelated scene")
-            self.resolve_scene(next_state.module, scene)
-            current = next_state.scenes.setdefault(scene, {"phase": "exploration", "npcs": [], "summary": "", "rules": []})
-            if "phase" in update:
-                current["phase"] = phase(update["phase"])
-            if "summary" in update:
-                current["summary"] = str(update["summary"])
-            current["npcs"] = _delta(current["npcs"], update.get("npcs"), "scenes.npcs")
-            current["rules"] = _delta(current["rules"], update.get("rules"), "scenes.rules")
-            unknown = set(current["rules"]).difference(REQUESTABLE_RULES)
-            if unknown:
-                raise ValueError("unknown scene rule bundle: " + ", ".join(sorted(unknown)))
-
-        for character, value in (resolution.get("eligibility") or {}).items():
-            if character not in next_state.characters:
-                raise ValueError("eligibility contains an unknown character")
-            next_state.eligibility[character] = {"can_act": bool(value["can_act"]), "reason": str(value.get("reason", "")), "until_tick": value.get("until_tick")}
-
-        countdowns = resolution.get("countdowns") or {}
-        for ident in _list(countdowns.get("remove"), "countdowns.remove"):
-            next_state.timeline["countdowns"].pop(ident, None)
-        for ident, value in (countdowns.get("set") or {}).items():
-            self._scope(next_state, value["scope"])
-            next_state.timeline["countdowns"][_name(ident, "countdown ID")] = {"remaining": int(value["remaining"]), "scope": deepcopy(value["scope"])}
-
-        if beat["mode"] == "global":
-            next_state.timeline["tick"] += 1
-            for ident, value in list(next_state.timeline["countdowns"].items()):
-                value["remaining"] = int(value["remaining"]) - 1
-                if value["remaining"] <= 0:
-                    del next_state.timeline["countdowns"][ident]
-
-        next_state.pending_beats.pop(beat["id"], None)
-        recent = {
-            "id": beat["id"], "mode": beat["mode"], "actions": deepcopy(beat["declarations"]), "checks": deepcopy(beat["checks"]),
-            "rulings": rulings, "outcomes": deepcopy(outcomes), "facts": deepcopy(resolution.get("facts") or {}),
-            "knowledge": deepcopy(resolution.get("knowledge") or {}),
-            "travel_results": travel_results, "item_changes": item_changes, "position_updates": deepcopy(resolution.get("position_updates") or {}),
-            "character_updates": deepcopy(character_updates),
+    def _new_gate(self, state: ContextState, actions: dict[str, Any], checks: Any, events: Any, rules_needed: list[str]) -> tuple[str, dict[str, Any]]:
+        world = state.world; global_scope = world.timed(); required = set(world.eligible_characters()) if global_scope else set(actions); scenes = {world.character_scene(name) for name in actions}
+        causes = []
+        for event in events or []:
+            people, event_scenes = self._scope(world, event["scope"]); causes.append(deepcopy(event)); scenes |= event_scenes
+            if event.get("response_required", True): required |= people
+        for check in checks or []:
+            actors = set(_list(check.get("actors"), "checks.actors"))
+            if not actors <= set(world.characters): raise ValueError("check has an unknown actor")
+            if check["trigger"] == "declared" and not actors <= set(actions): raise ValueError("declared checks require actions from every actor")
+            if check["trigger"] == "declared": required |= actors & set(world.eligible_characters())
+            scenes |= {world.character_scene(name) for name in actors}
+        gate_id = f"gate-{state.state_version + 1}-{datetime.now():%H%M%S%f}"
+        gate = {
+            "status": "collecting_actions", "clock_scope": "global" if global_scope else "local",
+            "required_characters": sorted(required), "actions_by_character": deepcopy(actions), "checks_by_id": self._checks(checks, {}),
+            "events": causes, "scene_ids": sorted(scenes), "rule_bundle_ids": rules_needed, "resolution_form": None,
         }
-        next_state.recent_beats = (next_state.recent_beats + [recent])[-8:]
-        next_state.dialogue["committed_turn"] = max(next_state.dialogue["committed_turn"], turn)
-        occupied = set(next_state.locations.values()) | {transit["to"] for transit in next_state.transits.values()}
-        for scene in list(next_state.scenes):
-            if scene not in occupied:
-                if next_state.scenes[scene]["summary"]:
-                    next_state.scene_history[scene] = next_state.scenes[scene]["summary"]
-                del next_state.scenes[scene]
-        return next_state.normalized()
+        return gate_id, gate
 
-    @staticmethod
-    def _result(status: str, *, next_call: dict[str, Any] | None = None, **values: Any) -> dict[str, Any]:
-        operation = "continue" if status == "waiting_for" else "resolve" if status == "needs_resolution" else "narrate"
-        default = {"tool": "coc_context_play" if operation != "narrate" else None, "operation": operation}
-        return {"status": status, "next_call": next_call or default, **values}
-
-    @staticmethod
-    def _continue_next_call(beat: dict[str, Any], missing: list[str]) -> dict[str, Any]:
-        return {
-            "tool": "coc_context_play",
-            "operation": "continue",
-            "arguments": {"operation": "continue", "target_beat_id": beat["id"]},
-            "actions_required_for": list(missing),
-            "rule": "Only append actions for actions_required_for; keep each player's stated intent at the same granularity.",
-        }
-
-    @staticmethod
-    def _resolve_next_call(state: ContextState, beat: dict[str, Any]) -> dict[str, Any]:
-        declarations = beat.get("declarations", {})
-        travel_actions = {name: action for name, action in declarations.items() if action.get("kind") == "travel"}
-        check_actors = {name for check in beat.get("checks", {}).values() for name in check.get("actors", [])}
-        allowed = set(beat.get("participants", [])) | set(declarations) | check_actors
-        travel_contracts = []
-        for character, action in sorted(travel_actions.items()):
-            statuses = ["arrived", "blocked"]
-            if "required_ticks" in action.get("travel", {}) or character in state.transits:
-                statuses.append("in_transit")
-            travel_contracts.append(
-                {
-                    "character": character,
-                    "destination": action["travel"]["to"],
-                    "allowed_statuses": statuses,
-                    "position_source": "travel_results.position",
-                }
-            )
-        travel_characters = sorted(travel_actions)
-        non_travel = sorted(allowed.difference(travel_actions))
-        intents = {
-            name: (action.get("intent") or "explicit pass")
-            for name, action in sorted(declarations.items())
-        }
-        return {
-            "tool": "coc_context_play",
-            "operation": "resolve",
-            "arguments": {"operation": "resolve", "target_beat_id": beat["id"]},
-            "resolution_contract": {
-                "outcomes_required_for": sorted(declarations),
-                "submitted_intents": intents,
-                "travel_results_required": travel_contracts,
-                "position_updates": {
-                    "allowed_for": non_travel,
-                    "forbidden_for": travel_characters,
-                    "rule": "Optional in-scene movement only. Omit unchanged characters. A travel character's location and position are fully committed by travel_results.",
-                },
-                "information_boundary": "Use knowledge[character] for discoveries known only by that character; use facts.known_clues only after all PCs share the information.",
+    def _form(self, state: ContextState, gate_id: str, gate: dict[str, Any], *, form_state_version: int | None = None) -> dict[str, Any]:
+        actions = gate["actions_by_character"]
+        allowed_scenes = set(gate.get("scene_ids", []))
+        for action in actions.values():
+            if action["kind"] == "travel": allowed_scenes.add(action["travel"]["to"])
+        next_version = state.state_version + 1 if form_state_version is None else form_state_version
+        base = {
+            "form_id": f"form-{gate_id.removeprefix('gate-')}", "state_version": next_version,
+            "required_outcomes_for": sorted(actions),
+            "required_whereabouts_for": sorted(name for name, action in actions.items() if action["kind"] == "travel"),
+            "allowed_characters": sorted(set(actions) | {name for check in gate["checks_by_id"].values() for name in check.get("actors", [])}),
+            "allowed_scene_ids": sorted(allowed_scenes), "allowed_effect_kinds": list(EFFECT_KINDS[1:]),
+            "allowed_reference_ids": {
+                "character": sorted(state.world.characters),
+                "scene": sorted(set(state.world.scene_records) | allowed_scenes),
+                "npc": sorted({npc for record in state.world.scene_records.values() for npc in record.get("npc_ids", [])}),
+                "item": sorted(state.world.item_placements),
+                "fact": sorted(state.world.world_facts),
+                "thread": sorted(state.world.open_story_threads),
             },
+            "creatable_reference_types": ["npc", "item", "fact", "thread"],
         }
-
-    def resolution_next_call(self, target_beat_id: str) -> dict[str, Any] | None:
-        """Return a repair-safe contract for an already-persisted beat."""
-        with self._lock:
-            state = self.require_active()
-            beat = state.pending_beats.get(str(target_beat_id))
-            return self._resolve_next_call(state, beat) if beat else None
-
-    def pending_next_call(self, target_beat_id: str) -> dict[str, Any] | None:
-        """Rebuild the authoritative next call after resume or trace compaction."""
-        with self._lock:
-            state = self.require_active()
-            beat = state.pending_beats.get(str(target_beat_id))
-            if not beat:
-                return None
-            missing = [name for name in beat.get("participants", []) if name not in beat.get("declarations", {})]
-            return self._continue_next_call(beat, missing) if missing else self._resolve_next_call(state, beat)
-
-    def play(self, operation: str, target_beat_id: str | None = None, actions: Any = None, checks: Any = None, events: Any = None, rules_needed: Any = None, resolution: Any = None, dialogue_turn: int = 0) -> dict[str, Any]:
-        with self._lock:
-            state = self.require_active()
-            state.recover_eligibility()
-            requested_rules = _list(rules_needed, "rules_needed")
-            unknown_rules = set(requested_rules).difference(REQUESTABLE_RULES)
-            if unknown_rules:
-                raise ValueError("unknown rule bundle: " + ", ".join(sorted(unknown_rules)))
-            if operation == "resolve":
-                beat = deepcopy(state.pending_beats.get(str(target_beat_id)) or {})
-                if not beat:
-                    raise ValueError("target_beat_id does not exist")
-                next_state = self._resolve(state, beat, resolution, dialogue_turn)
-                self.save(next_state)
-                recent = next_state.recent_beats[-1]
-                return self._result("resolved", beat_id=beat["id"], recent_beat=recent, narration_packet=self._narration_packet(recent))
-
-            actions_map = self._actions(state, actions)
-            if operation == "continue":
-                beat = deepcopy(state.pending_beats.get(str(target_beat_id)) or {})
-                if not beat:
-                    raise ValueError("target_beat_id does not exist")
-                missing = set(beat["participants"]).difference(beat["declarations"])
-                if not set(actions_map) <= missing:
-                    raise ValueError("continue only accepts actions from waiting_for characters")
-                check_actors = {name for check in checks or [] for name in check.get("actors", [])}
-                if not check_actors <= set(actions_map):
-                    raise ValueError("continue checks must belong to newly supplied actions")
-            elif operation == "submit":
-                global_beat = next((value for value in state.pending_beats.values() if value.get("mode") == "global"), None)
-                if global_beat:
-                    raise ValueError("a global beat is pending; use continue or resolve with its beat_id")
-                beat = self._make(state, actions_map, checks, events, requested_rules)
-                if beat["mode"] == "global" and state.pending_beats:
-                    for pending in state.pending_beats.values():
-                        beat["participants"] = sorted(set(beat["participants"]) | set(pending.get("participants", [])))
-                        beat["scenes"] = sorted(set(beat["scenes"]) | set(pending.get("scenes", [])))
-                        beat["declarations"].update(deepcopy(pending.get("declarations", {})))
-                        beat["checks"].update(deepcopy(pending.get("checks", {})))
-                        beat["causes"].extend(deepcopy(pending.get("causes", [])))
-                        beat["rules_needed"] = unique(beat["rules_needed"] + pending.get("rules_needed", []))
-                    state.pending_beats = {}
-                else:
-                    self._conflicts(state, beat)
-            else:
-                raise ValueError("unknown play operation")
-
-            for character, action in actions_map.items():
-                if beat["mode"] != "free" and character not in beat["participants"]:
-                    if operation != "submit" or action["kind"] != "act":
-                        raise ValueError("character does not belong to the current synchronization beat")
-                beat["declarations"][character] = action
-            beat["checks"] = self._checks(checks, beat["checks"])
-            beat["rules_needed"] = unique(beat.get("rules_needed", []) + requested_rules)
-            missing = [name for name in beat["participants"] if name not in beat["declarations"]]
-            if missing:
-                state.pending_beats[beat["id"]] = beat
-                self.save(state)
-                return self._result("waiting_for", next_call=self._continue_next_call(beat, missing), beat_id=beat["id"], waiting_for=missing)
-
-            destinations = unique([action["travel"]["to"] for action in beat["declarations"].values() if action["kind"] == "travel" and action["travel"]["to"] not in state.scenes])
-            context_rules = sorted(set(beat.get("rules_needed", [])).difference(select_rule_bundles(state)))
-            if (destinations or context_rules) and not beat.get("context_ready"):
-                beat["context_ready"] = True
-                state.pending_beats[beat["id"]] = beat
-                self.save(state)
-                return self._result("needs_resolution", next_call=self._resolve_next_call(state, beat), reason="context", beat_id=beat["id"], destinations=[{"scene": name, "was_loaded": False} for name in destinations], rules_loaded=context_rules, checks=beat["checks"])
-            if beat["checks"]:
-                state.pending_beats[beat["id"]] = beat
-                self.save(state)
-                return self._result("needs_resolution", next_call=self._resolve_next_call(state, beat), reason="checks", beat_id=beat["id"], checks=beat["checks"])
-            if resolution is None:
-                state.pending_beats[beat["id"]] = beat
-                self.save(state)
-                return self._result("needs_resolution", next_call=self._resolve_next_call(state, beat), reason="resolution", beat_id=beat["id"])
-            next_state = self._resolve(state, beat, resolution, dialogue_turn)
-            self.save(next_state)
-            recent = next_state.recent_beats[-1]
-            return self._result("resolved", beat_id=beat["id"], recent_beat=recent, narration_packet=self._narration_packet(recent))
+        required_effect_slots = []
+        for character in base["required_whereabouts_for"]:
+            destination = actions[character]["travel"]["to"]
+            variants = [
+                {"meaning": "模型裁定角色已经抵达目标剧情地点（不等于进入建筑内部）", "template": {"kind": "whereabouts_change", "character": character, "status": "arrived", "scene_id": destination, "position_note": "<填写抵达后的精确位置>"}},
+                {"meaning": "模型裁定角色未能开始或完成移动，实际地点保持不变", "template": {"kind": "whereabouts_change", "character": character, "status": "blocked", "position_note": "<填写角色仍然所在的精确位置>", "basis": "<填写受阻依据>"}},
+            ]
+            if int(actions[character]["travel"].get("required_ticks", 0) or 0) > 1:
+                variants.append({"meaning": "计时旅行尚未达到 required_ticks", "template": {"kind": "whereabouts_change", "character": character, "status": "traveling", "destination_scene_id": destination, "position_note": "<填写途中的精确位置>"}})
+            required_effect_slots.append({"slot_id": f"whereabouts:{character}", "kind": "whereabouts_change", "character": character, "choose_exactly_one": variants})
+        base["answer_template"] = {
+            "action_outcomes": {name: "<填写该角色本次行动的确定结果>" for name in sorted(actions)},
+            "effects": [],
+        }
+        base["required_effect_slots"] = required_effect_slots
+        base["field_help"] = {kind: deepcopy(EFFECT_CONTRACTS[kind]) for kind in base["allowed_effect_kinds"]}
+        base["instruction"] = "复制 next_call.arguments；替换 action_outcomes 占位内容。每个 required_effect_slots 必须从 choose_exactly_one 复制一个完整 template 到 answers.effects 并替换占位内容；其他效果只使用 allowed_effect_kinds。"
+        base["form_hash"] = self._form_digest(base)
+        return base
 
     @staticmethod
-    def _narration_packet(beat: dict[str, Any]) -> dict[str, Any]:
-        checks = {ident: value for ident, value in beat.get("checks", {}).items() if not value.get("hidden", False)}
-        known_facts = (beat.get("facts") or {}).get("known_clues", {})
+    def _form_digest(form: dict[str, Any]) -> str:
+        payload = {key: deepcopy(value) for key, value in form.items() if key != "form_hash"}
+        return hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()[:16]
+
+    def _next_for_gate(self, gate_id: str, gate: dict[str, Any]) -> dict[str, Any]:
+        missing = sorted(set(gate["required_characters"]).difference(gate["actions_by_character"]))
+        if missing:
+            return {"tool": "coc_context_play", "operation": "continue", "arguments": {"operation": "continue", "gate_id": gate_id, "actions": []}, "actions_required_for": missing}
+        form = gate["resolution_form"]
+        return {"tool": "coc_context_play", "operation": "resolve", "arguments": {"operation": "resolve", "form_id": form["form_id"], "state_version": form["state_version"], "form_hash": form["form_hash"], "answers": deepcopy(form["answer_template"])}, "resolution_form": form}
+
+    def pending_next_call(self, gate_id: str) -> dict[str, Any] | None:
+        state = self.require_active(); gate = state.world.pending_action_gates.get(str(gate_id))
+        return self._next_for_gate(str(gate_id), gate) if gate else None
+
+    def resolution_next_call(self, form_id: str) -> dict[str, Any] | None:
+        state = self.require_active()
+        for gate_id, gate in state.world.pending_action_gates.items():
+            if (gate.get("resolution_form") or {}).get("form_id") == form_id: return self._next_for_gate(gate_id, gate)
+        return None
+
+    @staticmethod
+    def _result(status: str, **values: Any) -> dict[str, Any]:
+        return {"status": status, **values}
+
+    def _validate_form_answers(self, world: WorldState, gate: dict[str, Any], form: dict[str, Any], answers: Any) -> tuple[dict[str, str], list[dict[str, Any]]]:
+        if not isinstance(answers, dict) or set(answers).difference({"action_outcomes", "effects"}): raise ValueError("answers only accepts action_outcomes and effects")
+        outcomes = answers.get("action_outcomes")
+        if not isinstance(outcomes, dict) or set(outcomes) != set(form["required_outcomes_for"]): raise ValueError("action_outcomes must cover exactly required_outcomes_for")
+        if any(not str(value).strip() for value in outcomes.values()): raise ValueError("every action outcome must be non-empty")
+        effects = answers.get("effects", [])
+        if not isinstance(effects, list): raise ValueError("answers.effects must be an array")
+        allowed_characters, allowed_scenes = set(form["allowed_characters"]), set(form["allowed_scene_ids"])
+        travel_effects: list[str] = []
+        allowed_refs = {kind: set(values) for kind, values in form.get("allowed_reference_ids", {}).items()}
+        for effect in effects:
+            if effect.get("operation", "upsert") != "remove":
+                if effect.get("kind") == "world_fact_change" and effect.get("fact_id"): allowed_refs.setdefault("fact", set()).add(str(effect["fact_id"]))
+                if effect.get("kind") == "story_thread_change" and effect.get("thread_id"): allowed_refs.setdefault("thread", set()).add(str(effect["thread_id"]))
+                if effect.get("kind") == "item_placement_change" and effect.get("operation") == "place" and effect.get("item_id"): allowed_refs.setdefault("item", set()).add(str(effect["item_id"]))
+                if effect.get("kind") == "scene_record_change": allowed_refs.setdefault("npc", set()).update(str(value) for value in (effect.get("npc_ids") or {}).get("add", []))
+
+        def validate_reference(reference: Any) -> None:
+            if not isinstance(reference, dict) or set(reference) != {"type", "id"}: raise ValueError("structural reference must contain exactly type and id")
+            kind, ident = str(reference.get("type", "")), str(reference.get("id", ""))
+            if kind not in allowed_refs or ident not in allowed_refs[kind]: raise ValueError(f"reference {kind}:{ident} is outside this form and was not created by its effects")
+
+        for effect in effects:
+            if not isinstance(effect, dict) or effect.get("kind") not in form["allowed_effect_kinds"]: raise ValueError("effect kind is not allowed by this resolution form")
+            character = effect.get("character")
+            if character is not None and character not in allowed_characters: raise ValueError("effect targets a character outside this form")
+            scene_id = effect.get("scene_id") or effect.get("destination_scene_id")
+            if scene_id is not None and scene_id not in allowed_scenes: raise ValueError("effect targets a scene outside this form")
+            for key in ("subject_refs", "related_refs"):
+                for reference in effect.get(key) or []: validate_reference(reference)
+            for key in ("from_ref", "to_ref"):
+                if key in effect: validate_reference(effect[key])
+            if effect["kind"] == "whereabouts_change": travel_effects.append(str(character))
+        required_travel = set(form["required_whereabouts_for"])
+        if set(travel_effects) != required_travel or len(travel_effects) != len(required_travel): raise ValueError("every travel action requires exactly one whereabouts_change and no non-travel action may use it")
+        return {str(key): str(value) for key, value in outcomes.items()}, deepcopy(effects)
+
+    @staticmethod
+    def _upsert_or_remove(container: dict[str, Any], effect: dict[str, Any], id_field: str, record: dict[str, Any]) -> None:
+        ident = _name(effect.get(id_field), id_field)
+        operation = effect.get("operation", "upsert")
+        if operation == "remove": container.pop(ident, None)
+        elif operation == "upsert": container[ident] = record
+        else: raise ValueError(f"{effect['kind']}.operation must be upsert or remove")
+
+    def _apply_effects(self, world: WorldState, gate: dict[str, Any], effects: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        for effect in effects:
+            kind = effect["kind"]
+            if kind == "keeper_ruling":
+                for key in ("character", "basis", "result"):
+                    if not str(effect.get(key, "")).strip(): raise ValueError(f"keeper_ruling requires {key}")
+            elif kind == "whereabouts_change":
+                character = effect["character"]; action = gate["actions_by_character"].get(character)
+                if not action or action["kind"] != "travel": raise ValueError("whereabouts_change requires that character's travel action")
+                target = action["travel"]["to"]; status = effect.get("status"); before = world.character_whereabouts[character]
+                if status == "arrived":
+                    if effect.get("scene_id") != target: raise ValueError("arrived scene_id must equal travel.to")
+                    required = int(action["travel"].get("required_ticks") or before.get("required_ticks") or 1)
+                    progress = int(before.get("progress_ticks", 0)) + (1 if gate["clock_scope"] == "global" else required)
+                    if gate["clock_scope"] == "global" and progress < required: raise ValueError("timed travel cannot arrive before required_ticks")
+                    self.resolve_scene(world.module_id, target)
+                    world.character_whereabouts[character] = {"status": "at_scene", "scene_id": target, "position_note": str(effect.get("position_note", "")).strip()}
+                elif status == "blocked":
+                    current = world.character_whereabouts[character]
+                    if current["status"] == "traveling": current = {"status": "at_scene", "scene_id": current["origin_scene_id"], "position_note": str(effect.get("position_note", "")).strip()}
+                    else: current = {**current, "position_note": str(effect.get("position_note", "")).strip()}
+                    if not str(effect.get("basis", "")).strip(): raise ValueError("blocked whereabouts_change requires basis")
+                    world.character_whereabouts[character] = current
+                elif status == "traveling":
+                    if effect.get("destination_scene_id") != target: raise ValueError("traveling destination_scene_id must equal travel.to")
+                    current = world.character_whereabouts[character]
+                    required = int(action["travel"].get("required_ticks") or current.get("required_ticks") or 0)
+                    if required <= 1: raise ValueError("traveling result requires action.travel.required_ticks greater than 1")
+                    origin = current["origin_scene_id"] if current["status"] == "traveling" else current["scene_id"]
+                    progress = int(current.get("progress_ticks", 0)) + (1 if gate["clock_scope"] == "global" else required - int(current.get("progress_ticks", 0)) - 1)
+                    if progress >= required: raise ValueError("travel has reached required_ticks and must resolve as arrived or blocked")
+                    world.character_whereabouts[character] = {"status": "traveling", "origin_scene_id": origin, "destination_scene_id": target, "progress_ticks": progress, "required_ticks": required, "position_note": str(effect.get("position_note", "")).strip()}
+                else: raise ValueError("whereabouts_change.status must be arrived, blocked, or traveling")
+            elif kind == "world_fact_change":
+                record = {"statement": str(effect.get("statement", "")), "subject_refs": deepcopy(effect.get("subject_refs") or []), "visibility": effect.get("visibility", "keeper_only"), "source_event_id": effect.get("source_event_id", "pending")}
+                if effect.get("operation", "upsert") == "upsert" and (not record["statement"] or record["visibility"] not in {"keeper_only", "shared"}): raise ValueError("world_fact_change requires statement and valid visibility")
+                self._upsert_or_remove(world.world_facts, effect, "fact_id", record)
+            elif kind == "character_belief_change":
+                character = effect["character"]; record = {"statement": str(effect.get("statement", "")), "stance": effect.get("stance"), "source_event_id": effect.get("source_event_id", "pending")}
+                if effect.get("operation", "upsert") == "upsert" and (not record["statement"] or record["stance"] not in {"believes", "suspects", "rejects"}): raise ValueError("character_belief_change requires statement and valid stance")
+                self._upsert_or_remove(world.character_beliefs[character], effect, "belief_id", record)
+            elif kind == "relationship_change":
+                record = {"from_ref": deepcopy(effect.get("from_ref")), "to_ref": deepcopy(effect.get("to_ref")), "kind": effect.get("relationship_kind"), "description": effect.get("description"), "source_event_id": effect.get("source_event_id", "pending")}
+                if effect.get("operation", "upsert") == "upsert" and any(not record.get(key) for key in ("from_ref", "to_ref", "kind", "description")): raise ValueError("relationship_change is incomplete")
+                self._upsert_or_remove(world.entity_relationships, effect, "relationship_id", record)
+            elif kind == "story_thread_change":
+                record = {"summary": str(effect.get("summary", "")), "related_refs": deepcopy(effect.get("related_refs") or []), "source_event_id": effect.get("source_event_id", "pending")}
+                if effect.get("operation", "upsert") == "upsert" and not record["summary"]: raise ValueError("story_thread_change requires summary")
+                self._upsert_or_remove(world.open_story_threads, effect, "thread_id", record)
+            elif kind == "item_placement_change":
+                item_id = _name(effect.get("item_id"), "item_id"); operation = effect.get("operation")
+                current_item = world.item_placements.get(item_id)
+                acting = {name for name, action in gate["actions_by_character"].items() if action.get("kind") != "pass"}
+                if operation == "consume":
+                    character = effect.get("character")
+                    if character not in acting or not current_item or current_item.get("holder") != {"type": "character", "id": character}: raise ValueError("consume requires the acting current holder")
+                    world.item_placements.pop(item_id, None)
+                elif operation in {"place", "transfer"}:
+                    holder = effect.get("holder")
+                    if not isinstance(holder, dict) or holder.get("type") not in {"character", "scene"} or not str(holder.get("id", "")).strip(): raise ValueError("item placement requires a valid holder")
+                    if holder["type"] == "character" and holder["id"] not in world.characters: raise ValueError("unknown character item holder")
+                    if holder["type"] == "scene" and holder["id"] not in world.scene_records: raise ValueError("unknown scene item holder")
+                    if operation == "place" and current_item: raise ValueError("place cannot overwrite an existing item; use transfer")
+                    if operation == "place" and holder["type"] == "character" and holder["id"] not in acting: raise ValueError("placing a new item with a character requires that character's explicit non-pass action")
+                    if operation == "transfer":
+                        if not current_item: raise ValueError("transfer requires an existing item")
+                        source = current_item.get("holder") or {}
+                        if source.get("type") == "character":
+                            source_id = source.get("id")
+                            if source_id not in acting: raise ValueError("transfer requires the current character holder's explicit non-pass action")
+                            if holder["type"] == "character" and world.character_scene(source_id) != world.character_scene(holder["id"]): raise ValueError("character-to-character transfer requires both characters in the same scene")
+                            if holder["type"] == "scene" and world.character_scene(source_id) != holder["id"]: raise ValueError("dropping an item requires the holder to be in the target scene")
+                        elif source.get("type") == "scene":
+                            if holder["type"] != "character" or holder["id"] not in acting or world.character_scene(holder["id"]) != source.get("id"): raise ValueError("acquiring a scene item requires an acting character in that scene")
+                        else: raise ValueError("existing item holder is invalid")
+                    world.item_placements[item_id] = {"label": str(effect.get("label") or world.item_placements.get(item_id, {}).get("label") or item_id), "holder": deepcopy(holder)}
+                else: raise ValueError("item_placement_change.operation must be place, transfer, or consume")
+            elif kind == "mechanical_change":
+                current = world.character_mechanics[effect["character"]]
+                for key, value in (effect.get("stats") or {}).items():
+                    if key not in {"hp", "san", "mp", "luck"}: raise ValueError("mechanical_change has an unknown stat")
+                    current["stats"][key] = int(value)
+                for field in ("conditions", "notes"):
+                    change = effect.get(field) or {}; values = set(current[field]); values.update(_list(change.get("add"), f"{field}.add")); values.difference_update(_list(change.get("remove"), f"{field}.remove")); current[field] = sorted(values)
+            elif kind == "scene_record_change":
+                scene_id = effect["scene_id"]; self.resolve_scene(world.module_id, scene_id); current = world.scene_records.setdefault(scene_id, {"status": "inactive", "phase": "exploration", "npc_ids": [], "summary": "", "rule_bundle_ids": []})
+                if "phase" in effect: current["phase"] = phase(effect["phase"])
+                if "summary" in effect: current["summary"] = str(effect["summary"])
+                for field in ("npc_ids", "rule_bundle_ids"):
+                    change = effect.get(field) or {}; values = set(current[field]); values.update(_list(change.get("add"), f"{field}.add")); values.difference_update(_list(change.get("remove"), f"{field}.remove")); current[field] = sorted(values)
+                unknown = set(current["rule_bundle_ids"]).difference(REQUESTABLE_RULES)
+                if unknown: raise ValueError("unknown scene rule bundle: " + ", ".join(sorted(unknown)))
+            elif kind == "eligibility_change":
+                world.action_eligibility[effect["character"]] = {"can_act": bool(effect["can_act"]), "reason": str(effect.get("reason", "")), "restore_at_tick": effect.get("restore_at_tick")}
+            elif kind == "clock_change":
+                ident = _name(effect.get("countdown_id"), "countdown_id"); operation = effect.get("operation")
+                if operation == "remove": world.global_clock["countdowns"].pop(ident, None)
+                elif operation == "set":
+                    remaining = int(effect.get("remaining_ticks", 0)); scope = effect.get("scope")
+                    if remaining < 1: raise ValueError("clock_change remaining_ticks must be positive")
+                    self._scope(world, scope); world.global_clock["countdowns"][ident] = {"remaining_ticks": remaining, "scope": deepcopy(scope)}
+                else: raise ValueError("clock_change.operation must be set or remove")
+            else: raise ValueError(f"unknown effect kind: {kind}")
+        active_scenes = world.referenced_scene_ids()
+        for scene_id, record in world.scene_records.items(): record["status"] = "active" if scene_id in active_scenes else "inactive"
+        return effects
+
+    def _apply_event_replay(self, world: WorldState, event: dict[str, Any]) -> None:
+        gate = deepcopy(event.get("gate") or {})
+        self._apply_effects(world, gate, deepcopy(event.get("effects") or []))
+        if gate.get("clock_scope") == "global": self._advance_clock(world)
+        world.pending_action_gates.pop(str(event.get("gate_id", "")), None)
+        world.normalized()
+
+    @staticmethod
+    def _advance_clock(world: WorldState) -> None:
+        world.global_clock["tick"] += 1
+        for ident, row in list(world.global_clock["countdowns"].items()):
+            row["remaining_ticks"] = int(row["remaining_ticks"]) - 1
+            if row["remaining_ticks"] <= 0: del world.global_clock["countdowns"][ident]
+        world.recover_eligibility()
+
+    def _narration_packet(self, gate: dict[str, Any], outcomes: dict[str, str], effects: list[dict[str, Any]]) -> dict[str, Any]:
+        visible_checks = {ident: row for ident, row in gate["checks_by_id"].items() if not row.get("hidden", False)}
+        rulings = [effect for effect in effects if effect["kind"] == "keeper_ruling"]
+        required_lines = []
+        for ident, row in visible_checks.items():
+            actors = "、".join(row.get("actors", [])); ability = row.get("ability", row.get("purpose", "效果骰")); target = f" {row['target']}" if "target" in row else ""
+            required_lines.append(f"【检定】{actors}｜{ability}{target}｜{row['expression']}={row['total']}｜{row.get('level', '结果')}" )
+        for row in rulings: required_lines.append(f"【裁定】{row['character']}｜{row['basis']}｜{row['result']}")
         return {
-            "actions": beat.get("actions", {}), "checks": checks, "rulings": beat.get("rulings", []), "outcomes": beat.get("outcomes", {}),
-            "facts": {"known_clues": known_facts} if known_facts else {}, "knowledge": beat.get("knowledge", {}),
-            "travel_results": beat.get("travel_results", []), "item_changes": beat.get("item_changes", []),
-            "instruction": "Narrate only this packet and loaded visible scene facts. Use exact character names, never second-person PC pronouns.",
+            "actions": deepcopy(gate["actions_by_character"]), "checks": visible_checks, "action_outcomes": outcomes,
+            "keeper_rulings": rulings, "committed_effects": deepcopy(effects), "required_display_lines": required_lines,
+            "instruction": "仅叙述本 packet 和已加载 guide 的可见事实。PC 始终使用精确角色名，不使用第二人称代词。",
         }
+
+    def play(self, operation: str, gate_id: str | None = None, form_id: str | None = None, state_version: int | None = None, form_hash: str | None = None, actions: Any = None, checks: Any = None, events: Any = None, rules_needed: Any = None, answers: Any = None, dialogue_turn: int = 0) -> dict[str, Any]:
+        with self._lock:
+            state = self.require_active(); world = state.world; world.recover_eligibility()
+            requested_rules = _list(rules_needed, "rules_needed"); unknown = set(requested_rules).difference(REQUESTABLE_RULES)
+            if unknown: raise ValueError("unknown rule bundle: " + ", ".join(sorted(unknown)))
+            if operation == "resolve":
+                matched = next(((ident, gate) for ident, gate in world.pending_action_gates.items() if (gate.get("resolution_form") or {}).get("form_id") == form_id), None)
+                if not matched: raise ValueError("form_id does not exist")
+                gate_id, gate = matched; form = gate["resolution_form"]
+                if int(state_version or -1) != state.state_version or int(state_version or -1) != int(form["state_version"]): raise ValueError("resolution form is stale; use the returned repair template")
+                if str(form_hash or "") != str(form["form_hash"]): raise ValueError("resolution form hash does not match; copy form_hash from next_call.arguments")
+                outcomes, effects = self._validate_form_answers(world, gate, form, answers)
+                next_state = deepcopy(state); next_world = next_state.world
+                sequence = next_state.event_cursor + 1; event_id = f"event-{sequence:06d}"
+                for effect in effects:
+                    if effect["kind"] in {"world_fact_change", "character_belief_change", "relationship_change", "story_thread_change"}:
+                        effect["source_event_id"] = event_id
+                self._apply_effects(next_world, gate, effects)
+                if gate["clock_scope"] == "global": self._advance_clock(next_world)
+                next_world.pending_action_gates.pop(gate_id, None); next_world.dialogue_cursor["committed_turn"] = max(next_world.dialogue_cursor["committed_turn"], dialogue_turn)
+                event = {"schema_version": 1, "sequence": sequence, "event_id": event_id, "kind": "resolved_action_gate", "gate_id": gate_id, "gate": deepcopy(gate), "action_outcomes": outcomes, "effects": deepcopy(effects), "created_at": datetime.now().astimezone().isoformat(timespec="seconds"), "state_version_after": state.state_version + 1}
+                self._append_event(event); next_state.event_cursor = sequence; self._commit_state(next_state)
+                packet = self._narration_packet(gate, outcomes, effects)
+                return self._result("resolved", gate_id=gate_id, event_id=event_id, next_call={"tool": None, "operation": "narrate"}, narration_packet=packet)
+
+            action_map = self._actions(world, actions)
+            if operation == "submit":
+                if any(gate.get("clock_scope") == "global" for gate in world.pending_action_gates.values()): raise ValueError("a global action gate is pending; use continue with its gate_id")
+                gate_id, gate = self._new_gate(state, action_map, checks, events, requested_rules)
+                if gate["clock_scope"] == "global" and world.pending_action_gates:
+                    for old in world.pending_action_gates.values():
+                        if set(gate["actions_by_character"]).intersection(old.get("actions_by_character", {})): raise ValueError("a character already has a preserved declaration in a local action gate")
+                        if set(gate["checks_by_id"]).intersection(old.get("checks_by_id", {})): raise ValueError("a frozen check ID already exists in a local action gate")
+                        gate["required_characters"] = unique(gate["required_characters"] + old.get("required_characters", []))
+                        gate["actions_by_character"].update(deepcopy(old.get("actions_by_character", {})))
+                        gate["checks_by_id"].update(deepcopy(old.get("checks_by_id", {})))
+                        gate["events"].extend(deepcopy(old.get("events", [])))
+                        gate["scene_ids"] = unique(gate.get("scene_ids", []) + old.get("scene_ids", []))
+                        gate["rule_bundle_ids"] = unique(gate.get("rule_bundle_ids", []) + old.get("rule_bundle_ids", []))
+                    world.pending_action_gates = {}
+                elif gate["clock_scope"] == "local":
+                    participants = set(gate["required_characters"]) | set(gate["actions_by_character"])
+                    scenes = set(gate.get("scene_ids", []))
+                    for old in world.pending_action_gates.values():
+                        old_participants = set(old.get("required_characters", [])) | set(old.get("actions_by_character", {}))
+                        if participants.intersection(old_participants) or scenes.intersection(old.get("scene_ids", [])):
+                            raise ValueError("local action gates overlap in character or scene; resolve the existing gate first")
+            elif operation == "continue":
+                gate = world.pending_action_gates.get(str(gate_id))
+                if not gate: raise ValueError("gate_id does not exist")
+                gate = deepcopy(gate); missing = set(gate["required_characters"]).difference(gate["actions_by_character"])
+                if not set(action_map) <= missing: raise ValueError("continue only accepts actions from waiting_for characters")
+                check_actors = {name for row in checks or [] for name in row.get("actors", [])}
+                if not check_actors <= set(action_map): raise ValueError("continue checks must belong to newly supplied actions")
+                gate["actions_by_character"].update(action_map); gate["checks_by_id"] = self._checks(checks, gate["checks_by_id"]); gate["rule_bundle_ids"] = unique(gate.get("rule_bundle_ids", []) + requested_rules)
+            else: raise ValueError("operation must be submit, continue, or resolve")
+
+            missing = sorted(set(gate["required_characters"]).difference(gate["actions_by_character"]))
+            if missing:
+                gate["status"] = "collecting_actions"; gate["resolution_form"] = None; world.pending_action_gates[gate_id] = gate; self._commit_state(state)
+                return self._result("waiting_for", gate_id=gate_id, waiting_for=missing, next_call=self._next_for_gate(gate_id, gate))
+            gate["status"] = "ready_to_resolve"; gate["resolution_form"] = self._form(state, gate_id, gate); world.pending_action_gates[gate_id] = gate; self._commit_state(state)
+            # _form predicts the version produced by this commit.
+            form = gate["resolution_form"]
+            destinations = unique([action["travel"]["to"] for action in gate["actions_by_character"].values() if action["kind"] == "travel"])
+            rules = sorted(set(gate.get("rule_bundle_ids", [])).difference(select_rule_bundles(state)))
+            return self._result("ready_to_resolve", gate_id=gate_id, checks=gate["checks_by_id"], destinations=destinations, rules_loaded=rules, next_call=self._next_for_gate(gate_id, gate))
 
     def session(self, operation: str, label: str = "", close: bool = False, save_id: str = "", confirm: bool = False, dialogue_turn: int = 0, dialogue_session_id: str = "") -> dict[str, Any]:
         with self._lock:
+            state = self.load_state()
             if operation == "save":
-                state = self.require_active()
-                state.dialogue["committed_turn"] = max(state.dialogue["committed_turn"], dialogue_turn)
-                now = datetime.now().astimezone()
-                base, save_name, suffix = f"save-{now:%Y%m%d-%H%M%S}", "", 2
-                save_name = base
-                while (self.sessions_dir / save_name).exists():
-                    save_name, suffix = f"{base}-{suffix}", suffix + 1
-                self.sessions_dir.mkdir(parents=True, exist_ok=True)
-                temporary = Path(tempfile.mkdtemp(dir=self.sessions_dir, prefix=".save."))
-                destination = self.sessions_dir / save_name
+                if not state.is_active: raise ValueError("save requires lifecycle_state=active")
+                state.world.dialogue_cursor["committed_turn"] = max(state.world.dialogue_cursor["committed_turn"], dialogue_turn); self._commit_state(state)
+                now = datetime.now().astimezone(); base = f"save-{now:%Y%m%d-%H%M%S}"; save_name, suffix = base, 2
+                while (self.sessions_dir / save_name).exists(): save_name, suffix = f"{base}-{suffix}", suffix + 1
+                self.sessions_dir.mkdir(parents=True, exist_ok=True); temporary = Path(tempfile.mkdtemp(dir=self.sessions_dir, prefix=".save.")); destination = self.sessions_dir / save_name
                 try:
-                    _write(temporary / "manifest.json", {"schema_version": 4, "id": save_name, "label": label or f"{state.module} {now:%Y-%m-%d %H:%M}", "saved_at": now.isoformat(timespec="seconds")})
+                    _write(temporary / "manifest.json", {"schema_version": 5, "id": save_name, "label": label or f"{state.world.module_id} {now:%Y-%m-%d %H:%M}", "saved_at": now.isoformat(timespec="seconds")})
                     _write(temporary / "context_state.json", state.to_dict())
+                    if self.events_path.is_file(): shutil.copy2(self.events_path, temporary / "events.jsonl")
+                    if self.event_index_path.is_file(): shutil.copy2(self.event_index_path, temporary / "event_index.json")
                     os.replace(temporary, destination)
                 finally:
-                    if temporary.exists():
-                        shutil.rmtree(temporary)
+                    if temporary.exists(): shutil.rmtree(temporary)
                 if close:
-                    self.state_path.unlink(missing_ok=True)
-                    self.preparation_path.unlink(missing_ok=True)
-                return {"id": save_name, "closed": bool(close), "pending_beats": list(state.pending_beats), "next_step": "session_complete"}
+                    idle = ContextState(state_version=state.state_version + 1, lifecycle_state="idle"); self.save(idle); self.events_path.unlink(missing_ok=True); self.event_index_path.unlink(missing_ok=True)
+                return {"id": save_name, "closed": bool(close), "pending_action_gates": list(state.world.pending_action_gates), "next_step": "session_complete"}
             if operation == "resume":
-                if self.load_active():
-                    raise ValueError("an active session already exists")
-                path = self.sessions_dir / _name(save_id, "save ID") / "context_state.json"
-                state = ContextState.from_dict(json.loads(path.read_text(encoding="utf-8")))
-                state.dialogue = {"session_id": dialogue_session_id, "floor_turn": dialogue_turn, "committed_turn": dialogue_turn}
-                self.save(state)
-                return {"lifecycle": "active", "next_step": "narrate_resume", "state": state.to_dict()}
+                if state.lifecycle_state != "idle": raise ValueError("resume requires lifecycle_state=idle")
+                root = self.sessions_dir / _name(save_id, "save ID"); path = root / "context_state.json"
+                raw = json.loads(path.read_text(encoding="utf-8"))
+                if raw.get("schema_version") == 4:
+                    resumed, events = self._migrate_v4(raw, source_path=path)
+                    self._replace_events(events, root / "events.jsonl", root / "event_index.json")
+                    _write(path, resumed.to_dict())
+                else: resumed = ContextState.from_dict(raw)
+                if not resumed.is_active: raise ValueError("save does not contain an active world")
+                resumed.world.dialogue_cursor = {"session_id": dialogue_session_id, "floor_turn": dialogue_turn, "committed_turn": dialogue_turn}; self._commit_state(resumed)
+                source_events = root / "events.jsonl"
+                if source_events.is_file(): shutil.copy2(source_events, self.events_path)
+                else: self.events_path.unlink(missing_ok=True)
+                source_index = root / "event_index.json"
+                if source_index.is_file(): shutil.copy2(source_index, self.event_index_path)
+                elif self.events_path.is_file(): self._rebuild_event_index()
+                else: self.event_index_path.unlink(missing_ok=True)
+                return {"lifecycle_state": "active", "next_step": "narrate_resume", "state": resumed.to_dict(), "pending_action_gates": list(resumed.world.pending_action_gates)}
             if operation == "discard":
-                if not confirm:
-                    raise ValueError("discard requires confirm=true")
-                active, preparation = self.state_path.exists(), self.preparation_path.exists()
-                self.state_path.unlink(missing_ok=True)
-                self.preparation_path.unlink(missing_ok=True)
-                return {"lifecycle": "idle", "next_step": "idle", "discarded_active": active, "discarded_preparation": preparation}
+                if not confirm: raise ValueError("discard requires confirm=true")
+                discarded = state.lifecycle_state; idle = ContextState(state_version=state.state_version + 1, lifecycle_state="idle"); self.save(idle); self.events_path.unlink(missing_ok=True); self.event_index_path.unlink(missing_ok=True); self.legacy_preparation_path.unlink(missing_ok=True)
+                return {"lifecycle_state": "idle", "next_step": "idle", "discarded_lifecycle": discarded}
             raise ValueError("operation must be save, resume, or discard")

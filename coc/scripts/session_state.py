@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Read-only v4 session-state status command.
+"""Read-only v5 session-state status command.
 
-CoC Context Engine v4 owns live state through its four Hermes tools.  This
+CoC Context Engine v5 owns lifecycle state through its four Hermes tools.  This
 module deliberately has no state writer, so an operator cannot accidentally
 recreate a retired fallback after upgrading.
 """
@@ -27,19 +27,24 @@ def status(root: Path) -> dict:
     if not path.is_file():
         return {"lifecycle": "idle"}
     value = json.loads(path.read_text(encoding="utf-8"))
-    if value.get("schema_version") != 4:
+    if value.get("schema_version") != 5:
         return {"lifecycle": "retired-legacy-state"}
+    lifecycle = value.get("lifecycle_state", "idle")
+    world = value.get("world") or {}
+    setup = value.get("setup") or {}
     return {
-        "lifecycle": "active",
-        "module": value.get("module", ""),
-        "characters": value.get("characters", []),
-        "pending_beats": len(value.get("pending_beats", {})),
-        "tick": (value.get("timeline") or {}).get("tick", 0),
+        "lifecycle": lifecycle,
+        "module": world.get("module_id", setup.get("module_id", "")),
+        "characters": world.get("characters", setup.get("characters", [])),
+        "pending_action_gates": len(world.get("pending_action_gates", {})),
+        "tick": (world.get("global_clock") or {}).get("tick", 0),
+        "state_version": value.get("state_version", 0),
+        "event_cursor": value.get("event_cursor", 0),
     }
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="CoC Context Engine v4 状态只读检查")
+    parser = argparse.ArgumentParser(description="CoC Context Engine v5 状态只读检查")
     parser.add_argument("command", choices=["status", "init", "archive", "list"])
     parser.add_argument("module", nargs="?")
     parser.add_argument("--root")
