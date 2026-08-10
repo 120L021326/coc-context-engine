@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import jsonschema
 
@@ -80,8 +81,13 @@ class ContextV5Tests(Fixture):
         tools = get_tool_schemas(); self.assertEqual([row["name"] for row in tools], ["coc_context_catalog", "coc_context_setup", "coc_context_play", "coc_context_session"])
         for tool in tools:
             self.assertEqual(tool["parameters"]["type"], "object"); self.assertIs(tool["parameters"]["additionalProperties"], False); jsonschema.Draft202012Validator.check_schema(tool["parameters"])
-        text = json.dumps(self.schemas()["coc_context_play"])
-        for obsolete in ("target_beat_id", "resolution", "participants", "moves", "travel_results"): self.assertNotIn(obsolete, text)
+        def property_names(value):
+            if isinstance(value, dict):
+                return set(value.get("properties", {})) | set().union(*(property_names(item) for item in value.values()), set())
+            if isinstance(value, list): return set().union(*(property_names(item) for item in value), set())
+            return set()
+        names = property_names(self.schemas()["coc_context_play"])
+        for obsolete in ("target_beat_id", "resolution", "participants", "moves", "travel_results"): self.assertNotIn(obsolete, names)
 
     def test_public_play_operations_are_mutually_exclusive(self):
         schema = self.schemas()["coc_context_play"]
@@ -92,6 +98,35 @@ class ContextV5Tests(Fixture):
         ]
         for row in valid: jsonschema.validate(row, schema)
         with self.assertRaises(jsonschema.ValidationError): jsonschema.validate({**valid[0], "answers": {}}, schema)
+
+    def test_optional_play_arrays_are_omitted_and_receive_exact_repair_when_empty(self):
+        self.start(); before = self.store.load_state().to_dict()
+        bad = {"operation": "submit", "actions": [{"character": "ming", "kind": "act", "intent": "观察"}], "checks": [], "events": [], "rules_needed": []}
+        rejected = self.call("coc_context_play", bad)
+        self.assertFalse(rejected["ok"]); self.assertIn("可选字段为空时必须省略", rejected["error"])
+        self.assertEqual(rejected["repair"]["arguments"], {"operation": "submit", "actions": bad["actions"]})
+        self.assertEqual(self.store.load_state().to_dict(), before)
+        repaired = self.call(rejected["repair"]["tool"], rejected["repair"]["arguments"])
+        self.assertTrue(repaired["ok"], repaired)
+
+    def test_continue_empty_checks_gets_repair_without_changing_the_gate(self):
+        self.active_state(scenes={"ming": "combat.md", "hong": "combat.md"})
+        waiting = self.submit([{"character": "hong", "kind": "pass"}]); before = self.store.load_state().to_dict()
+        bad = {"operation": "continue", "gate_id": waiting["gate_id"], "actions": [{"character": "ming", "kind": "pass"}], "checks": []}
+        rejected = self.call("coc_context_play", bad)
+        self.assertFalse(rejected["ok"]); self.assertEqual(self.store.load_state().to_dict(), before)
+        self.assertEqual(rejected["repair"]["arguments"], {"operation": "continue", "gate_id": waiting["gate_id"], "actions": bad["actions"]})
+        repaired = self.call(rejected["repair"]["tool"], rejected["repair"]["arguments"])
+        self.assertTrue(repaired["ok"], repaired); self.assertEqual(repaired["result"]["status"], "ready_to_resolve")
+
+    def test_optional_array_descriptions_explain_omission_and_resolve_effects_exception(self):
+        play = self.schemas()["coc_context_play"]
+        submit = next(row for row in play["oneOf"] if row["properties"]["operation"].get("enum") == ["submit"])
+        for name in ("checks", "events", "rules_needed"):
+            self.assertIn("完全省略", submit["properties"][name]["description"])
+            self.assertIn("不得发送空数组", submit["properties"][name]["description"])
+        resolve = next(row for row in play["oneOf"] if row["properties"]["operation"].get("enum") == ["resolve"])
+        self.assertIn("没有状态变化时明确发送 []", resolve["properties"]["answers"]["properties"]["effects"]["description"])
 
     def test_every_effect_field_has_shared_semantic_help(self):
         play = self.schemas()["coc_context_play"]
@@ -160,6 +195,43 @@ class ContextV5Tests(Fixture):
         ready = self.submit([{"character": "ming", "kind": "act", "intent": "检查墙壁"}], checks=[check]); rolled = ready["checks"]["spot"]
         result = self.resolve(ready, {"ming": "按冻结骰点完成检查"}); self.assertEqual(result["narration_packet"]["checks"]["spot"], rolled); self.assertTrue(result["narration_packet"]["required_display_lines"])
         ledger = self.store._read_events(); self.assertEqual(ledger[0]["gate"]["checks_by_id"]["spot"], rolled)
+
+    def test_fumble_stake_is_optional_and_unknown_stake_fields_are_rejected(self):
+        schema = self.schemas()["coc_context_play"]
+        base = {"operation": "submit", "actions": [{"character": "ming", "kind": "act", "intent": "撬锁"}]}
+        check = {"id": "lock", "kind": "ability", "ability": "机械维修", "target": 70, "dice": "1d100", "actors": ["ming"], "trigger": "declared", "purpose": "撬开门锁", "stakes": {"success": "打开", "failure": "未打开", "fumble": "工具卡死"}}
+        jsonschema.validate({**base, "checks": [check]}, schema)
+        invalid = deepcopy_json(check); invalid["stakes"]["critical"] = "额外好处"
+        with self.assertRaises(jsonschema.ValidationError): jsonschema.validate({**base, "checks": [invalid]}, schema)
+
+    def test_fumble_uses_predeclared_fumble_stake_in_form_and_packet(self):
+        self.start(); check = {"id": "lock", "kind": "ability", "ability": "机械维修", "target": 70, "dice": "1d100", "actors": ["ming"], "trigger": "declared", "purpose": "撬开门锁", "stakes": {"success": "打开", "failure": "未打开", "fumble": "工具卡死"}}
+        with patch("coc_frame.state_store.random.randint", return_value=100):
+            ready = self.submit([{"character": "ming", "kind": "act", "intent": "撬锁"}], checks=[check])
+        applicable = ready["next_call"]["resolution_form"]["applicable_stake_by_check"]["lock"]
+        self.assertEqual(applicable, {"result_level": "fumble", "passed_declared_difficulty": False, "source": "fumble", "text": "工具卡死"})
+        resolved = self.resolve(ready, {"ming": "工具卡死在锁芯中"})
+        self.assertEqual(resolved["narration_packet"]["applicable_stake_by_check"]["lock"], applicable)
+        self.assertIn("大失败", resolved["narration_packet"]["required_display_lines"][0])
+
+    def test_fumble_without_specific_stake_falls_back_to_failure(self):
+        self.start(); check = {"id": "lock", "kind": "ability", "ability": "机械维修", "target": 70, "dice": "1d100", "actors": ["ming"], "trigger": "declared", "purpose": "撬开门锁", "stakes": {"success": "打开", "failure": "未打开"}}
+        with patch("coc_frame.state_store.random.randint", return_value=100):
+            ready = self.submit([{"character": "ming", "kind": "act", "intent": "撬锁"}], checks=[check])
+        applicable = ready["next_call"]["resolution_form"]["applicable_stake_by_check"]["lock"]
+        self.assertEqual(applicable["source"], "failure"); self.assertEqual(applicable["text"], "未打开")
+
+    def test_declared_difficulty_not_met_uses_failure_even_on_success_level_roll(self):
+        self.start(); check = {"id": "hard", "kind": "ability", "ability": "侦查", "target": 60, "difficulty": "hard", "dice": "1d100", "actors": ["ming"], "trigger": "declared", "purpose": "发现极细微痕迹", "stakes": {"success": "发现", "failure": "未发现"}}
+        with patch("coc_frame.state_store.random.randint", return_value=40):
+            ready = self.submit([{"character": "ming", "kind": "act", "intent": "仔细检查"}], checks=[check])
+        frozen = ready["checks"]["hard"]; self.assertEqual(frozen["level"], "success"); self.assertFalse(frozen["passed"])
+        self.assertEqual(ready["next_call"]["resolution_form"]["applicable_stake_by_check"]["hard"]["source"], "failure")
+
+    def test_multiple_independent_actions_share_submit_without_fabricated_event(self):
+        self.start(("ming", "hong")); ready = self.submit([{"character": "ming", "kind": "act", "intent": "检查钥匙"}, {"character": "hong", "kind": "act", "intent": "检查门锁"}])
+        gate = self.store.load_active().world.pending_action_gates[ready["gate_id"]]
+        self.assertEqual(set(gate["actions_by_character"]), {"ming", "hong"}); self.assertEqual(gate["events"], [])
 
     def test_hidden_check_has_no_required_display_line(self):
         self.start(); check = {"id": "hidden", "kind": "effect", "dice": "1d6", "actors": ["ming"], "trigger": "automatic", "purpose": "暗中决定声响", "hidden": True}
@@ -258,6 +330,12 @@ class ContextV5Tests(Fixture):
         next_call = {"tool": "coc_context_play", "operation": "resolve", "arguments": {"operation": "resolve", "form_id": "form-1", "state_version": 2, "form_hash": "hash-1", "answers": {"action_outcomes": {"ming": "<fill>"}, "effects": []}}}
         tool = {"role": "tool", "name": "coc_context_play", "content": json.dumps({"ok": True, "result": {"status": "ready_to_resolve", "gate_id": "gate-1", "next_call": next_call}})}
         contract = current_turn_contract([{"role": "user", "content": "行动"}, tool], "行动"); self.assertEqual(contract["required_operation"], "resolve"); self.assertEqual(contract["next_call"], next_call)
+
+    def test_turn_contract_requires_one_pass_submit_and_omits_empty_optional_fields(self):
+        contract = current_turn_contract([{"role": "user", "content": "小明检查钥匙"}], "小明检查钥匙", lifecycle="active")
+        self.assertEqual(contract["minimal_call"]["arguments"]["operation"], "submit")
+        self.assertEqual(contract["optional_nonempty_fields"], ["checks", "events", "rules_needed"])
+        self.assertIn("one submit", contract["instruction"]); self.assertIn("never send checks/events/rules_needed as []", contract["instruction"])
 
     def test_delivery_guard_prepends_missing_lines_once(self):
         path = REPO_ROOT / "plugins/coc_delivery_guard/__init__.py"; spec = importlib.util.spec_from_file_location("guard_test", path); module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)

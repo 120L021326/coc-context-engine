@@ -105,6 +105,13 @@ class CocFrameEngine(ContextEngine):
         if not arguments.get("operation") and name in {"coc_context_setup", "coc_context_play", "coc_context_session"}:
             return " Supply the required operation field and use exactly one operation branch."
         if name != "coc_context_play": return ""
+        optional_arrays = {
+            "submit": ("checks", "events", "rules_needed"),
+            "continue": ("checks",),
+        }.get(str(arguments.get("operation", "")), ())
+        empty = [key for key in optional_arrays if key in arguments and arguments[key] == []]
+        if empty:
+            return " 可选字段为空时必须省略，不能发送 []：" + ", ".join(empty) + "。"
         actions = arguments.get("actions")
         if not isinstance(actions, list):
             return ""
@@ -119,6 +126,24 @@ class CocFrameEngine(ContextEngine):
                 if not isinstance(travel, dict) or not str(travel.get("to", "")).strip():
                     return f" Put the destination at actions[{index}].travel.to; never at actions[{index}].to."
         return ""
+
+    def _empty_optional_array_repair(self, name: str, arguments: dict[str, Any]) -> dict[str, Any] | None:
+        if name != "coc_context_play":
+            return None
+        optional_arrays = {
+            "submit": ("checks", "events", "rules_needed"),
+            "continue": ("checks",),
+        }.get(str(arguments.get("operation", "")), ())
+        empty = [key for key in optional_arrays if key in arguments and arguments[key] == []]
+        if not empty:
+            return None
+        repaired = deepcopy(arguments)
+        for key in empty:
+            repaired.pop(key, None)
+        schema = next((item["parameters"] for item in self.get_tool_schemas() if item["name"] == name), None)
+        if schema is None or not Draft202012Validator(schema).is_valid(repaired):
+            return None
+        return {"tool": name, "operation": repaired.get("operation"), "arguments": repaired}
 
     def _validate_tool_arguments(self, name: str, arguments: dict[str, Any]) -> None:
         if name not in self._tool_validators:
@@ -150,7 +175,10 @@ class CocFrameEngine(ContextEngine):
             return json.dumps({"ok": True, "result": result}, ensure_ascii=False, sort_keys=True)
         except Exception as exc:
             payload: dict[str, Any] = {"ok": False, "error": str(exc)}
-            if name == "coc_context_play" and args.get("operation") == "resolve":
+            empty_repair = self._empty_optional_array_repair(name, args)
+            if empty_repair:
+                payload["repair"] = empty_repair
+            elif name == "coc_context_play" and args.get("operation") == "resolve":
                 try:
                     repair = self._assembler().store.resolution_next_call(str(args.get("form_id", "")))
                     if repair:

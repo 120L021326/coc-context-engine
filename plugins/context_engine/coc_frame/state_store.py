@@ -635,6 +635,29 @@ class StateStore:
         }
         return gate_id, gate
 
+    @staticmethod
+    def _applicable_stake_by_check(gate: dict[str, Any]) -> dict[str, dict[str, Any]]:
+        """Select the predeclared stake that constrains each frozen ability check."""
+        result: dict[str, dict[str, Any]] = {}
+        for check_id, check in gate.get("checks_by_id", {}).items():
+            if check.get("kind") != "ability":
+                continue
+            stakes = check.get("stakes") if isinstance(check.get("stakes"), dict) else {}
+            level, passed = str(check.get("level", "fail")), bool(check.get("passed", False))
+            if passed:
+                source = "success"
+            elif level == "fumble" and str(stakes.get("fumble", "")).strip():
+                source = "fumble"
+            else:
+                source = "failure"
+            result[str(check_id)] = {
+                "result_level": level,
+                "passed_declared_difficulty": passed,
+                "source": source,
+                "text": str(stakes.get(source, "")),
+            }
+        return result
+
     def _form(self, state: ContextState, gate_id: str, gate: dict[str, Any], *, form_state_version: int | None = None) -> dict[str, Any]:
         actions = gate["actions_by_character"]
         allowed_scenes = set(gate.get("scene_ids", []))
@@ -656,6 +679,7 @@ class StateStore:
                 "thread": sorted(state.world.open_story_threads),
             },
             "creatable_reference_types": ["npc", "item", "fact", "thread"],
+            "applicable_stake_by_check": self._applicable_stake_by_check(gate),
         }
         required_effect_slots = []
         for character in base["required_whereabouts_for"]:
@@ -673,7 +697,7 @@ class StateStore:
         }
         base["required_effect_slots"] = required_effect_slots
         base["field_help"] = {kind: deepcopy(EFFECT_CONTRACTS[kind]) for kind in base["allowed_effect_kinds"]}
-        base["instruction"] = "复制 next_call.arguments；替换 action_outcomes 占位内容。每个 required_effect_slots 必须从 choose_exactly_one 复制一个完整 template 到 answers.effects 并替换占位内容；其他效果只使用 allowed_effect_kinds。"
+        base["instruction"] = "复制 next_call.arguments；按 applicable_stake_by_check 约束 action_outcomes，不得在骰后扩大成功收益或失败代价。替换 action_outcomes 占位内容。每个 required_effect_slots 必须从 choose_exactly_one 复制一个完整 template 到 answers.effects 并替换占位内容；其他效果只使用 allowed_effect_kinds。"
         base["form_hash"] = self._form_digest(base)
         return base
 
@@ -874,12 +898,14 @@ class StateStore:
         visible_checks = {ident: row for ident, row in gate["checks_by_id"].items() if not row.get("hidden", False)}
         rulings = [effect for effect in effects if effect["kind"] == "keeper_ruling"]
         required_lines = []
+        level_labels = {"critical": "大成功", "extreme": "极限成功", "hard": "困难成功", "success": "成功", "fail": "失败", "fumble": "大失败"}
         for ident, row in visible_checks.items():
             actors = "、".join(row.get("actors", [])); ability = row.get("ability", row.get("purpose", "效果骰")); target = f" {row['target']}" if "target" in row else ""
-            required_lines.append(f"【检定】{actors}｜{ability}{target}｜{row['expression']}={row['total']}｜{row.get('level', '结果')}" )
+            level = str(row.get("level", "结果")); required_lines.append(f"【检定】{actors}｜{ability}{target}｜{row['expression']}={row['total']}｜{level_labels.get(level, level)}" )
         for row in rulings: required_lines.append(f"【裁定】{row['character']}｜{row['basis']}｜{row['result']}")
         return {
             "actions": deepcopy(gate["actions_by_character"]), "checks": visible_checks, "action_outcomes": outcomes,
+            "applicable_stake_by_check": self._applicable_stake_by_check(gate),
             "keeper_rulings": rulings, "committed_effects": deepcopy(effects), "required_display_lines": required_lines,
             "instruction": "仅叙述本 packet 和已加载 guide 的可见事实。PC 始终使用精确角色名，不使用第二人称代词。",
         }

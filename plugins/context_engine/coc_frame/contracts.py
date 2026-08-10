@@ -10,6 +10,7 @@ from .state_contract import EFFECT_CONTRACTS
 TEXT = {"type": "string", "minLength": 1}
 CHARACTER = {**TEXT, "description": "当前会话中的精确角色名。"}
 STRING_ARRAY = {"type": "array", "uniqueItems": True, "items": TEXT}
+OMIT_EMPTY = "可选字段；仅在至少有一项时发送。没有内容时必须完全省略该字段，不得发送空数组 []。"
 
 
 def obj(properties: dict[str, Any], required: list[str] | None = None, **extra: Any) -> dict[str, Any]:
@@ -53,7 +54,12 @@ def action() -> dict[str, Any]:
 
 def check() -> dict[str, Any]:
     common = {"id": TEXT, "dice": {"type": "string", "pattern": "^[0-9]*[dD][0-9]+([+-][0-9]+)?$"}, "actors": {"type": "array", "minItems": 1, "uniqueItems": True, "items": CHARACTER}, "trigger": {"type": "string", "enum": ["declared", "automatic"]}, "purpose": TEXT, "hidden": {"type": "boolean"}}
-    ability = {**common, "kind": literal("ability"), "ability": TEXT, "target": {"type": "integer", "minimum": 0, "maximum": 100}, "difficulty": {"type": "string", "enum": ["normal", "hard", "extreme"]}, "bonus": {"type": "integer", "minimum": 0}, "penalty": {"type": "integer", "minimum": 0}, "stakes": obj({"success": TEXT, "failure": TEXT}, ["success", "failure"])}
+    stakes = obj({
+        "success": {**TEXT, "description": "达到声明难度时允许的结果边界；大成功、极限、困难和普通成功均不得超出此边界。"},
+        "failure": {**TEXT, "description": "未达到声明难度时允许的普通失败边界；不得在掷骰后扩大代价。"},
+        "fumble": {**TEXT, "description": "可选；仅当大失败确有不同且已预先确定的后果时填写。省略时大失败沿用 failure。"},
+    }, ["success", "failure"])
+    ability = {**common, "kind": literal("ability"), "ability": TEXT, "target": {"type": "integer", "minimum": 0, "maximum": 100}, "difficulty": {"type": "string", "enum": ["normal", "hard", "extreme"]}, "bonus": {"type": "integer", "minimum": 0}, "penalty": {"type": "integer", "minimum": 0}, "stakes": stakes}
     effect = {**common, "kind": literal("effect")}
     return {"oneOf": [obj(ability, ["id", "kind", "ability", "target", "dice", "actors", "trigger", "purpose", "stakes"]), obj(effect, ["id", "kind", "dice", "actors", "trigger", "purpose"])]}
 
@@ -85,7 +91,12 @@ def effect() -> dict[str, Any]:
     for branch in branches:
         kind = branch["properties"]["kind"]["enum"][0]
         descriptions = EFFECT_CONTRACTS[kind]["fields"]
-        for name, schema in branch["properties"].items():
+        for name, original_schema in list(branch["properties"].items()):
+            # TEXT and other small schema fragments are reused while building the
+            # public contract.  Copy before adding field-specific help so one
+            # effect description cannot leak into unrelated tool fields.
+            schema = dict(original_schema) if isinstance(original_schema, dict) else original_schema
+            branch["properties"][name] = schema
             if isinstance(schema, dict) and name in descriptions:
                 schema.setdefault("description", descriptions[name])
     return {"oneOf": branches}
@@ -112,15 +123,26 @@ def get_tool_schemas() -> list[dict[str, Any]]:
         obj({"operation": literal("finalize_character"), "character": complete_character(), "add_to_session": {"type": "boolean"}}, ["operation", "character", "add_to_session"]),
         obj({"operation": literal("start"), "module": TEXT, "characters": {"type": "array", "minItems": 1, "uniqueItems": True, "items": CHARACTER}}, ["operation"]),
     ])
-    submit = obj({"operation": literal("submit"), "actions": {"type": "array", "minItems": 1, "items": action()}, "checks": {"type": "array", "minItems": 1, "items": check()}, "events": {"type": "array", "minItems": 1, "items": event()}, "rules_needed": {"type": "array", "minItems": 1, "uniqueItems": True, "items": {"type": "string", "enum": list(REQUESTABLE_RULES)}}}, ["operation", "actions"])
-    continue_call = obj({"operation": literal("continue"), "gate_id": TEXT, "actions": {"type": "array", "minItems": 1, "items": action()}, "checks": {"type": "array", "minItems": 1, "items": check()}}, ["operation", "gate_id", "actions"])
-    answers = obj({"action_outcomes": {"type": "object", "minProperties": 1, "additionalProperties": TEXT}, "effects": {"type": "array", "items": effect()}}, ["action_outcomes", "effects"])
+    submit = obj({
+        "operation": literal("submit"),
+        "actions": {"type": "array", "minItems": 1, "items": action(), "description": "本次玩家明确声明的一个或多个角色行动。"},
+        "checks": {"type": "array", "minItems": 1, "items": check(), "description": OMIT_EMPTY + " 一旦 Keeper 决定需要检定，必须与对应 action 放在本次 submit；不得等待 resolution form。"},
+        "events": {"type": "array", "minItems": 1, "items": event(), "description": OMIT_EMPTY + " 只用于确实存在且具有结构化影响范围的剧情事件；不得用于包装互不依赖的角色行动。"},
+        "rules_needed": {"type": "array", "minItems": 1, "uniqueItems": True, "items": {"type": "string", "enum": list(REQUESTABLE_RULES)}, "description": OMIT_EMPTY + " 只请求当前 route 尚未稳定加载但本次确实需要的规则包。"},
+    }, ["operation", "actions"])
+    continue_call = obj({
+        "operation": literal("continue"),
+        "gate_id": TEXT,
+        "actions": {"type": "array", "minItems": 1, "items": action(), "description": "只填写 waiting_for 中本次新声明角色的行动；工具模板中的 [] 是待填写占位符，填好前不得调用。"},
+        "checks": {"type": "array", "minItems": 1, "items": check(), "description": OMIT_EMPTY + " 只能包含这些新 actions 对应的检定。"},
+    }, ["operation", "gate_id", "actions"])
+    answers = obj({"action_outcomes": {"type": "object", "minProperties": 1, "additionalProperties": TEXT}, "effects": {"type": "array", "items": effect(), "description": "必填数组；没有状态变化时明确发送 []。这是空可选字段省略规则的唯一数组例外。"}}, ["action_outcomes", "effects"])
     resolve = obj({"operation": literal("resolve"), "form_id": TEXT, "state_version": {"type": "integer", "minimum": 0}, "form_hash": TEXT, "answers": answers}, ["operation", "form_id", "state_version", "form_hash", "answers"])
     play = root([submit, continue_call, resolve])
     session = root([obj({"operation": literal("save"), "label": {"type": "string"}, "close": {"type": "boolean"}}, ["operation"]), obj({"operation": literal("resume"), "save_id": TEXT}, ["operation", "save_id"]), obj({"operation": literal("discard"), "confirm": literal(True)}, ["operation", "confirm"])])
     return [
         {"name": "coc_context_catalog", "description": "仅列出无剧透模组、角色或存档。玩家选择已明确时不要调用。", "parameters": catalog},
         {"name": "coc_context_setup", "description": "仅处理 preparing lifecycle：选择模组/角色、建卡和开局。必须提供 operation。", "parameters": setup},
-        {"name": "coc_context_play", "description": "active lifecycle 的唯一游戏入口。submit/continue 只登记玩家语义；resolve 只能复制引擎专属表单并填写 answers。不得提交原始状态字段。", "parameters": play},
+        {"name": "coc_context_play", "description": "active lifecycle 的唯一游戏入口。submit/continue 只登记玩家语义；可选字段无内容时必须省略，不能发送 []。决定需要检定后在同一次 submit 中提交。resolve 只能复制引擎专属表单并填写 answers。不得提交原始状态字段。", "parameters": play},
         {"name": "coc_context_session", "description": "只处理 save、resume、discard。resume 仅能从 idle lifecycle 执行。", "parameters": session},
     ]

@@ -191,7 +191,7 @@ class WorldState:
         gates = _records(self.pending_action_gates)
         gate_fields = {"status", "clock_scope", "required_characters", "actions_by_character", "checks_by_id", "events", "scene_ids", "rule_bundle_ids", "resolution_form"}
         action_fields = {"character", "kind", "intent", "spoken", "travel"}
-        form_fields = {"form_id", "state_version", "form_hash", "required_outcomes_for", "required_whereabouts_for", "allowed_characters", "allowed_scene_ids", "allowed_effect_kinds", "allowed_reference_ids", "creatable_reference_types", "required_effect_slots", "answer_template", "field_help", "instruction"}
+        form_fields = {"form_id", "state_version", "form_hash", "required_outcomes_for", "required_whereabouts_for", "allowed_characters", "allowed_scene_ids", "allowed_effect_kinds", "allowed_reference_ids", "creatable_reference_types", "applicable_stake_by_check", "required_effect_slots", "answer_template", "field_help", "instruction"}
         for gate_id, gate in gates.items():
             unknown = set(gate).difference(gate_fields)
             if unknown: raise ValueError(f"pending_action_gates.{gate_id} has unknown fields: {', '.join(sorted(unknown))}")

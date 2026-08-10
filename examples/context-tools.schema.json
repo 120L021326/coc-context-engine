@@ -59,7 +59,6 @@
                 "uniqueItems": true
               },
               "module": {
-                "description": "已加载场景事实、持有物、状态或能力依据。",
                 "minLength": 1,
                 "type": "string"
               },
@@ -161,7 +160,6 @@
                     "type": "object"
                   },
                   "creation_method": {
-                    "description": "已加载场景事实、持有物、状态或能力依据。",
                     "minLength": 1,
                     "type": "string"
                   },
@@ -180,12 +178,10 @@
                     "type": "integer"
                   },
                   "name": {
-                    "description": "已加载场景事实、持有物、状态或能力依据。",
                     "minLength": 1,
                     "type": "string"
                   },
                   "occupation": {
-                    "description": "已加载场景事实、持有物、状态或能力依据。",
                     "minLength": 1,
                     "type": "string"
                   },
@@ -291,7 +287,6 @@
                     "type": "object"
                   },
                   "creation_method": {
-                    "description": "已加载场景事实、持有物、状态或能力依据。",
                     "minLength": 1,
                     "type": "string"
                   },
@@ -310,12 +305,10 @@
                     "type": "integer"
                   },
                   "name": {
-                    "description": "已加载场景事实、持有物、状态或能力依据。",
                     "minLength": 1,
                     "type": "string"
                   },
                   "occupation": {
-                    "description": "已加载场景事实、持有物、状态或能力依据。",
                     "minLength": 1,
                     "type": "string"
                   },
@@ -373,7 +366,6 @@
                 "uniqueItems": true
               },
               "module": {
-                "description": "已加载场景事实、持有物、状态或能力依据。",
                 "minLength": 1,
                 "type": "string"
               },
@@ -466,7 +458,6 @@
                 "type": "object"
               },
               "creation_method": {
-                "description": "已加载场景事实、持有物、状态或能力依据。",
                 "minLength": 1,
                 "type": "string"
               },
@@ -485,12 +476,10 @@
                 "type": "integer"
               },
               "name": {
-                "description": "已加载场景事实、持有物、状态或能力依据。",
                 "minLength": 1,
                 "type": "string"
               },
               "occupation": {
-                "description": "已加载场景事实、持有物、状态或能力依据。",
                 "minLength": 1,
                 "type": "string"
               },
@@ -585,7 +574,6 @@
                 "type": "object"
               },
               "creation_method": {
-                "description": "已加载场景事实、持有物、状态或能力依据。",
                 "minLength": 1,
                 "type": "string"
               },
@@ -604,12 +592,10 @@
                 "type": "integer"
               },
               "name": {
-                "description": "已加载场景事实、持有物、状态或能力依据。",
                 "minLength": 1,
                 "type": "string"
               },
               "occupation": {
-                "description": "已加载场景事实、持有物、状态或能力依据。",
                 "minLength": 1,
                 "type": "string"
               },
@@ -635,7 +621,7 @@
       }
     },
     {
-      "description": "active lifecycle 的唯一游戏入口。submit/continue 只登记玩家语义；resolve 只能复制引擎专属表单并填写 answers。不得提交原始状态字段。",
+      "description": "active lifecycle 的唯一游戏入口。submit/continue 只登记玩家语义；可选字段无内容时必须省略，不能发送 []。决定需要检定后在同一次 submit 中提交。resolve 只能复制引擎专属表单并填写 answers。不得提交原始状态字段。",
       "name": "coc_context_play",
       "parameters": {
         "additionalProperties": false,
@@ -644,6 +630,7 @@
             "additionalProperties": false,
             "properties": {
               "actions": {
+                "description": "本次玩家明确声明的一个或多个角色行动。",
                 "items": {
                   "oneOf": [
                     {
@@ -759,13 +746,13 @@
                 "type": "array"
               },
               "checks": {
+                "description": "可选字段；仅在至少有一项时发送。没有内容时必须完全省略该字段，不得发送空数组 []。 一旦 Keeper 决定需要检定，必须与对应 action 放在本次 submit；不得等待 resolution form。",
                 "items": {
                   "oneOf": [
                     {
                       "additionalProperties": false,
                       "properties": {
                         "ability": {
-                          "description": "已加载场景事实、持有物、状态或能力依据。",
                           "minLength": 1,
                           "type": "string"
                         },
@@ -799,7 +786,6 @@
                           "type": "boolean"
                         },
                         "id": {
-                          "description": "已加载场景事实、持有物、状态或能力依据。",
                           "minLength": 1,
                           "type": "string"
                         },
@@ -814,7 +800,6 @@
                           "type": "integer"
                         },
                         "purpose": {
-                          "description": "已加载场景事实、持有物、状态或能力依据。",
                           "minLength": 1,
                           "type": "string"
                         },
@@ -822,12 +807,17 @@
                           "additionalProperties": false,
                           "properties": {
                             "failure": {
-                              "description": "已加载场景事实、持有物、状态或能力依据。",
+                              "description": "未达到声明难度时允许的普通失败边界；不得在掷骰后扩大代价。",
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "fumble": {
+                              "description": "可选；仅当大失败确有不同且已预先确定的后果时填写。省略时大失败沿用 failure。",
                               "minLength": 1,
                               "type": "string"
                             },
                             "success": {
-                              "description": "已加载场景事实、持有物、状态或能力依据。",
+                              "description": "达到声明难度时允许的结果边界；大成功、极限、困难和普通成功均不得超出此边界。",
                               "minLength": 1,
                               "type": "string"
                             }
@@ -885,7 +875,6 @@
                           "type": "boolean"
                         },
                         "id": {
-                          "description": "已加载场景事实、持有物、状态或能力依据。",
                           "minLength": 1,
                           "type": "string"
                         },
@@ -896,7 +885,6 @@
                           "type": "string"
                         },
                         "purpose": {
-                          "description": "已加载场景事实、持有物、状态或能力依据。",
                           "minLength": 1,
                           "type": "string"
                         },
@@ -924,6 +912,7 @@
                 "type": "array"
               },
               "events": {
+                "description": "可选字段；仅在至少有一项时发送。没有内容时必须完全省略该字段，不得发送空数组 []。 只用于确实存在且具有结构化影响范围的剧情事件；不得用于包装互不依赖的角色行动。",
                 "items": {
                   "additionalProperties": false,
                   "properties": {
@@ -978,7 +967,6 @@
                           "properties": {
                             "ids": {
                               "items": {
-                                "description": "已加载场景事实、持有物、状态或能力依据。",
                                 "minLength": 1,
                                 "type": "string"
                               },
@@ -1002,7 +990,6 @@
                       ]
                     },
                     "type": {
-                      "description": "已加载场景事实、持有物、状态或能力依据。",
                       "minLength": 1,
                       "type": "string"
                     }
@@ -1023,6 +1010,7 @@
                 "type": "string"
               },
               "rules_needed": {
+                "description": "可选字段；仅在至少有一项时发送。没有内容时必须完全省略该字段，不得发送空数组 []。 只请求当前 route 尚未稳定加载但本次确实需要的规则包。",
                 "items": {
                   "enum": [
                     "skills",
@@ -1051,6 +1039,7 @@
             "additionalProperties": false,
             "properties": {
               "actions": {
+                "description": "只填写 waiting_for 中本次新声明角色的行动；工具模板中的 [] 是待填写占位符，填好前不得调用。",
                 "items": {
                   "oneOf": [
                     {
@@ -1166,13 +1155,13 @@
                 "type": "array"
               },
               "checks": {
+                "description": "可选字段；仅在至少有一项时发送。没有内容时必须完全省略该字段，不得发送空数组 []。 只能包含这些新 actions 对应的检定。",
                 "items": {
                   "oneOf": [
                     {
                       "additionalProperties": false,
                       "properties": {
                         "ability": {
-                          "description": "已加载场景事实、持有物、状态或能力依据。",
                           "minLength": 1,
                           "type": "string"
                         },
@@ -1206,7 +1195,6 @@
                           "type": "boolean"
                         },
                         "id": {
-                          "description": "已加载场景事实、持有物、状态或能力依据。",
                           "minLength": 1,
                           "type": "string"
                         },
@@ -1221,7 +1209,6 @@
                           "type": "integer"
                         },
                         "purpose": {
-                          "description": "已加载场景事实、持有物、状态或能力依据。",
                           "minLength": 1,
                           "type": "string"
                         },
@@ -1229,12 +1216,17 @@
                           "additionalProperties": false,
                           "properties": {
                             "failure": {
-                              "description": "已加载场景事实、持有物、状态或能力依据。",
+                              "description": "未达到声明难度时允许的普通失败边界；不得在掷骰后扩大代价。",
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "fumble": {
+                              "description": "可选；仅当大失败确有不同且已预先确定的后果时填写。省略时大失败沿用 failure。",
                               "minLength": 1,
                               "type": "string"
                             },
                             "success": {
-                              "description": "已加载场景事实、持有物、状态或能力依据。",
+                              "description": "达到声明难度时允许的结果边界；大成功、极限、困难和普通成功均不得超出此边界。",
                               "minLength": 1,
                               "type": "string"
                             }
@@ -1292,7 +1284,6 @@
                           "type": "boolean"
                         },
                         "id": {
-                          "description": "已加载场景事实、持有物、状态或能力依据。",
                           "minLength": 1,
                           "type": "string"
                         },
@@ -1303,7 +1294,6 @@
                           "type": "string"
                         },
                         "purpose": {
-                          "description": "已加载场景事实、持有物、状态或能力依据。",
                           "minLength": 1,
                           "type": "string"
                         },
@@ -1331,7 +1321,6 @@
                 "type": "array"
               },
               "gate_id": {
-                "description": "已加载场景事实、持有物、状态或能力依据。",
                 "minLength": 1,
                 "type": "string"
               },
@@ -1357,7 +1346,6 @@
                 "properties": {
                   "action_outcomes": {
                     "additionalProperties": {
-                      "description": "已加载场景事实、持有物、状态或能力依据。",
                       "minLength": 1,
                       "type": "string"
                     },
@@ -1365,6 +1353,7 @@
                     "type": "object"
                   },
                   "effects": {
+                    "description": "必填数组；没有状态变化时明确发送 []。这是空可选字段省略规则的唯一数组例外。",
                     "items": {
                       "oneOf": [
                         {
@@ -1375,7 +1364,6 @@
                               "description": "只有实际使用角色能力但未掷骰时才填写的能力对象。",
                               "properties": {
                                 "name": {
-                                  "description": "已加载场景事实、持有物、状态或能力依据。",
                                   "minLength": 1,
                                   "type": "string"
                                 },
@@ -1406,7 +1394,7 @@
                               "type": "string"
                             },
                             "result": {
-                              "description": "已加载场景事实、持有物、状态或能力依据。",
+                              "description": "该依据导致的确定裁定结果。",
                               "minLength": 1,
                               "type": "string"
                             }
@@ -1435,12 +1423,12 @@
                               "type": "string"
                             },
                             "position_note": {
-                              "description": "已加载场景事实、持有物、状态或能力依据。",
+                              "description": "结算后的精确叙事位置。",
                               "minLength": 1,
                               "type": "string"
                             },
                             "scene_id": {
-                              "description": "已加载场景事实、持有物、状态或能力依据。",
+                              "description": "arrived 时必须等于 action.travel.to。",
                               "minLength": 1,
                               "type": "string"
                             },
@@ -1465,7 +1453,7 @@
                           "additionalProperties": false,
                           "properties": {
                             "basis": {
-                              "description": "已加载场景事实、持有物、状态或能力依据。",
+                              "description": "blocked 时角色为何没有改变锚定场景。",
                               "minLength": 1,
                               "type": "string"
                             },
@@ -1482,7 +1470,7 @@
                               "type": "string"
                             },
                             "position_note": {
-                              "description": "已加载场景事实、持有物、状态或能力依据。",
+                              "description": "结算后的精确叙事位置。",
                               "minLength": 1,
                               "type": "string"
                             },
@@ -1512,7 +1500,7 @@
                               "type": "string"
                             },
                             "destination_scene_id": {
-                              "description": "已加载场景事实、持有物、状态或能力依据。",
+                              "description": "traveling 时必须等于 action.travel.to。",
                               "minLength": 1,
                               "type": "string"
                             },
@@ -1524,7 +1512,7 @@
                               "type": "string"
                             },
                             "position_note": {
-                              "description": "已加载场景事实、持有物、状态或能力依据。",
+                              "description": "结算后的精确叙事位置。",
                               "minLength": 1,
                               "type": "string"
                             },
@@ -1566,7 +1554,7 @@
                           ],
                           "properties": {
                             "fact_id": {
-                              "description": "已加载场景事实、持有物、状态或能力依据。",
+                              "description": "稳定客观事实 ID。",
                               "minLength": 1,
                               "type": "string"
                             },
@@ -1586,7 +1574,7 @@
                               "type": "string"
                             },
                             "statement": {
-                              "description": "已加载场景事实、持有物、状态或能力依据。",
+                              "description": "upsert 时的完整客观陈述。",
                               "minLength": 1,
                               "type": "string"
                             },
@@ -1596,7 +1584,6 @@
                                 "additionalProperties": false,
                                 "properties": {
                                   "id": {
-                                    "description": "已加载场景事实、持有物、状态或能力依据。",
                                     "minLength": 1,
                                     "type": "string"
                                   },
@@ -1657,7 +1644,7 @@
                           ],
                           "properties": {
                             "belief_id": {
-                              "description": "已加载场景事实、持有物、状态或能力依据。",
+                              "description": "该角色认知空间内的稳定 ID。",
                               "minLength": 1,
                               "type": "string"
                             },
@@ -1691,7 +1678,7 @@
                               "type": "string"
                             },
                             "statement": {
-                              "description": "已加载场景事实、持有物、状态或能力依据。",
+                              "description": "upsert 时角色持有的命题。",
                               "minLength": 1,
                               "type": "string"
                             }
@@ -1727,7 +1714,7 @@
                           ],
                           "properties": {
                             "description": {
-                              "description": "已加载场景事实、持有物、状态或能力依据。",
+                              "description": "当前关系的剧情描述。",
                               "minLength": 1,
                               "type": "string"
                             },
@@ -1736,7 +1723,6 @@
                               "description": "有方向关系的发出方结构引用。",
                               "properties": {
                                 "id": {
-                                  "description": "已加载场景事实、持有物、状态或能力依据。",
                                   "minLength": 1,
                                   "type": "string"
                                 },
@@ -1774,12 +1760,12 @@
                               "type": "string"
                             },
                             "relationship_id": {
-                              "description": "已加载场景事实、持有物、状态或能力依据。",
+                              "description": "稳定关系 ID。",
                               "minLength": 1,
                               "type": "string"
                             },
                             "relationship_kind": {
-                              "description": "已加载场景事实、持有物、状态或能力依据。",
+                              "description": "关系类别；写入状态后字段名为 kind。",
                               "minLength": 1,
                               "type": "string"
                             },
@@ -1788,7 +1774,6 @@
                               "description": "有方向关系的指向方结构引用。",
                               "properties": {
                                 "id": {
-                                  "description": "已加载场景事实、持有物、状态或能力依据。",
                                   "minLength": 1,
                                   "type": "string"
                                 },
@@ -1845,7 +1830,7 @@
                               "type": "string"
                             },
                             "operation": {
-                              "description": "upsert 建立/替换；remove 删除。",
+                              "description": "upsert 新增/更新；remove 表示该问题不再开放。",
                               "enum": [
                                 "upsert",
                                 "remove"
@@ -1858,7 +1843,6 @@
                                 "additionalProperties": false,
                                 "properties": {
                                   "id": {
-                                    "description": "已加载场景事实、持有物、状态或能力依据。",
                                     "minLength": 1,
                                     "type": "string"
                                   },
@@ -1883,12 +1867,12 @@
                               "type": "array"
                             },
                             "summary": {
-                              "description": "已加载场景事实、持有物、状态或能力依据。",
+                              "description": "upsert 时未决问题的当前描述。",
                               "minLength": 1,
                               "type": "string"
                             },
                             "thread_id": {
-                              "description": "已加载场景事实、持有物、状态或能力依据。",
+                              "description": "稳定剧情线 ID。",
                               "minLength": 1,
                               "type": "string"
                             }
@@ -1908,7 +1892,6 @@
                               "description": "place/transfer 后唯一持有位置。",
                               "properties": {
                                 "id": {
-                                  "description": "已加载场景事实、持有物、状态或能力依据。",
                                   "minLength": 1,
                                   "type": "string"
                                 },
@@ -1927,7 +1910,7 @@
                               "type": "object"
                             },
                             "item_id": {
-                              "description": "已加载场景事实、持有物、状态或能力依据。",
+                              "description": "重要物品稳定 ID。",
                               "minLength": 1,
                               "type": "string"
                             },
@@ -1939,7 +1922,7 @@
                               "type": "string"
                             },
                             "label": {
-                              "description": "已加载场景事实、持有物、状态或能力依据。",
+                              "description": "首次 place 时的玩家可见物品名。",
                               "minLength": 1,
                               "type": "string"
                             },
@@ -1969,7 +1952,7 @@
                               "type": "string"
                             },
                             "item_id": {
-                              "description": "已加载场景事实、持有物、状态或能力依据。",
+                              "description": "重要物品稳定 ID。",
                               "minLength": 1,
                               "type": "string"
                             },
@@ -2028,7 +2011,6 @@
                               "properties": {
                                 "add": {
                                   "items": {
-                                    "description": "已加载场景事实、持有物、状态或能力依据。",
                                     "minLength": 1,
                                     "type": "string"
                                   },
@@ -2037,7 +2019,6 @@
                                 },
                                 "remove": {
                                   "items": {
-                                    "description": "已加载场景事实、持有物、状态或能力依据。",
                                     "minLength": 1,
                                     "type": "string"
                                   },
@@ -2061,7 +2042,6 @@
                               "properties": {
                                 "add": {
                                   "items": {
-                                    "description": "已加载场景事实、持有物、状态或能力依据。",
                                     "minLength": 1,
                                     "type": "string"
                                   },
@@ -2070,7 +2050,6 @@
                                 },
                                 "remove": {
                                   "items": {
-                                    "description": "已加载场景事实、持有物、状态或能力依据。",
                                     "minLength": 1,
                                     "type": "string"
                                   },
@@ -2125,7 +2104,6 @@
                               "properties": {
                                 "add": {
                                   "items": {
-                                    "description": "已加载场景事实、持有物、状态或能力依据。",
                                     "minLength": 1,
                                     "type": "string"
                                   },
@@ -2134,7 +2112,6 @@
                                 },
                                 "remove": {
                                   "items": {
-                                    "description": "已加载场景事实、持有物、状态或能力依据。",
                                     "minLength": 1,
                                     "type": "string"
                                   },
@@ -2163,7 +2140,6 @@
                               "properties": {
                                 "add": {
                                   "items": {
-                                    "description": "已加载场景事实、持有物、状态或能力依据。",
                                     "minLength": 1,
                                     "type": "string"
                                   },
@@ -2172,7 +2148,6 @@
                                 },
                                 "remove": {
                                   "items": {
-                                    "description": "已加载场景事实、持有物、状态或能力依据。",
                                     "minLength": 1,
                                     "type": "string"
                                   },
@@ -2183,7 +2158,7 @@
                               "type": "object"
                             },
                             "scene_id": {
-                              "description": "已加载场景事实、持有物、状态或能力依据。",
+                              "description": "已允许场景的 guide ID。",
                               "minLength": 1,
                               "type": "string"
                             },
@@ -2240,7 +2215,7 @@
                           "additionalProperties": false,
                           "properties": {
                             "countdown_id": {
-                              "description": "已加载场景事实、持有物、状态或能力依据。",
+                              "description": "稳定倒计时 ID。",
                               "minLength": 1,
                               "type": "string"
                             },
@@ -2312,7 +2287,6 @@
                                   "properties": {
                                     "ids": {
                                       "items": {
-                                        "description": "已加载场景事实、持有物、状态或能力依据。",
                                         "minLength": 1,
                                         "type": "string"
                                       },
@@ -2349,7 +2323,7 @@
                           "additionalProperties": false,
                           "properties": {
                             "countdown_id": {
-                              "description": "已加载场景事实、持有物、状态或能力依据。",
+                              "description": "稳定倒计时 ID。",
                               "minLength": 1,
                               "type": "string"
                             },
@@ -2387,12 +2361,10 @@
                 "type": "object"
               },
               "form_hash": {
-                "description": "已加载场景事实、持有物、状态或能力依据。",
                 "minLength": 1,
                 "type": "string"
               },
               "form_id": {
-                "description": "已加载场景事实、持有物、状态或能力依据。",
                 "minLength": 1,
                 "type": "string"
               },
@@ -2424,7 +2396,6 @@
             "properties": {
               "action_outcomes": {
                 "additionalProperties": {
-                  "description": "已加载场景事实、持有物、状态或能力依据。",
                   "minLength": 1,
                   "type": "string"
                 },
@@ -2432,6 +2403,7 @@
                 "type": "object"
               },
               "effects": {
+                "description": "必填数组；没有状态变化时明确发送 []。这是空可选字段省略规则的唯一数组例外。",
                 "items": {
                   "oneOf": [
                     {
@@ -2442,7 +2414,6 @@
                           "description": "只有实际使用角色能力但未掷骰时才填写的能力对象。",
                           "properties": {
                             "name": {
-                              "description": "已加载场景事实、持有物、状态或能力依据。",
                               "minLength": 1,
                               "type": "string"
                             },
@@ -2473,7 +2444,7 @@
                           "type": "string"
                         },
                         "result": {
-                          "description": "已加载场景事实、持有物、状态或能力依据。",
+                          "description": "该依据导致的确定裁定结果。",
                           "minLength": 1,
                           "type": "string"
                         }
@@ -2502,12 +2473,12 @@
                           "type": "string"
                         },
                         "position_note": {
-                          "description": "已加载场景事实、持有物、状态或能力依据。",
+                          "description": "结算后的精确叙事位置。",
                           "minLength": 1,
                           "type": "string"
                         },
                         "scene_id": {
-                          "description": "已加载场景事实、持有物、状态或能力依据。",
+                          "description": "arrived 时必须等于 action.travel.to。",
                           "minLength": 1,
                           "type": "string"
                         },
@@ -2532,7 +2503,7 @@
                       "additionalProperties": false,
                       "properties": {
                         "basis": {
-                          "description": "已加载场景事实、持有物、状态或能力依据。",
+                          "description": "blocked 时角色为何没有改变锚定场景。",
                           "minLength": 1,
                           "type": "string"
                         },
@@ -2549,7 +2520,7 @@
                           "type": "string"
                         },
                         "position_note": {
-                          "description": "已加载场景事实、持有物、状态或能力依据。",
+                          "description": "结算后的精确叙事位置。",
                           "minLength": 1,
                           "type": "string"
                         },
@@ -2579,7 +2550,7 @@
                           "type": "string"
                         },
                         "destination_scene_id": {
-                          "description": "已加载场景事实、持有物、状态或能力依据。",
+                          "description": "traveling 时必须等于 action.travel.to。",
                           "minLength": 1,
                           "type": "string"
                         },
@@ -2591,7 +2562,7 @@
                           "type": "string"
                         },
                         "position_note": {
-                          "description": "已加载场景事实、持有物、状态或能力依据。",
+                          "description": "结算后的精确叙事位置。",
                           "minLength": 1,
                           "type": "string"
                         },
@@ -2633,7 +2604,7 @@
                       ],
                       "properties": {
                         "fact_id": {
-                          "description": "已加载场景事实、持有物、状态或能力依据。",
+                          "description": "稳定客观事实 ID。",
                           "minLength": 1,
                           "type": "string"
                         },
@@ -2653,7 +2624,7 @@
                           "type": "string"
                         },
                         "statement": {
-                          "description": "已加载场景事实、持有物、状态或能力依据。",
+                          "description": "upsert 时的完整客观陈述。",
                           "minLength": 1,
                           "type": "string"
                         },
@@ -2663,7 +2634,6 @@
                             "additionalProperties": false,
                             "properties": {
                               "id": {
-                                "description": "已加载场景事实、持有物、状态或能力依据。",
                                 "minLength": 1,
                                 "type": "string"
                               },
@@ -2724,7 +2694,7 @@
                       ],
                       "properties": {
                         "belief_id": {
-                          "description": "已加载场景事实、持有物、状态或能力依据。",
+                          "description": "该角色认知空间内的稳定 ID。",
                           "minLength": 1,
                           "type": "string"
                         },
@@ -2758,7 +2728,7 @@
                           "type": "string"
                         },
                         "statement": {
-                          "description": "已加载场景事实、持有物、状态或能力依据。",
+                          "description": "upsert 时角色持有的命题。",
                           "minLength": 1,
                           "type": "string"
                         }
@@ -2794,7 +2764,7 @@
                       ],
                       "properties": {
                         "description": {
-                          "description": "已加载场景事实、持有物、状态或能力依据。",
+                          "description": "当前关系的剧情描述。",
                           "minLength": 1,
                           "type": "string"
                         },
@@ -2803,7 +2773,6 @@
                           "description": "有方向关系的发出方结构引用。",
                           "properties": {
                             "id": {
-                              "description": "已加载场景事实、持有物、状态或能力依据。",
                               "minLength": 1,
                               "type": "string"
                             },
@@ -2841,12 +2810,12 @@
                           "type": "string"
                         },
                         "relationship_id": {
-                          "description": "已加载场景事实、持有物、状态或能力依据。",
+                          "description": "稳定关系 ID。",
                           "minLength": 1,
                           "type": "string"
                         },
                         "relationship_kind": {
-                          "description": "已加载场景事实、持有物、状态或能力依据。",
+                          "description": "关系类别；写入状态后字段名为 kind。",
                           "minLength": 1,
                           "type": "string"
                         },
@@ -2855,7 +2824,6 @@
                           "description": "有方向关系的指向方结构引用。",
                           "properties": {
                             "id": {
-                              "description": "已加载场景事实、持有物、状态或能力依据。",
                               "minLength": 1,
                               "type": "string"
                             },
@@ -2912,7 +2880,7 @@
                           "type": "string"
                         },
                         "operation": {
-                          "description": "upsert 建立/替换；remove 删除。",
+                          "description": "upsert 新增/更新；remove 表示该问题不再开放。",
                           "enum": [
                             "upsert",
                             "remove"
@@ -2925,7 +2893,6 @@
                             "additionalProperties": false,
                             "properties": {
                               "id": {
-                                "description": "已加载场景事实、持有物、状态或能力依据。",
                                 "minLength": 1,
                                 "type": "string"
                               },
@@ -2950,12 +2917,12 @@
                           "type": "array"
                         },
                         "summary": {
-                          "description": "已加载场景事实、持有物、状态或能力依据。",
+                          "description": "upsert 时未决问题的当前描述。",
                           "minLength": 1,
                           "type": "string"
                         },
                         "thread_id": {
-                          "description": "已加载场景事实、持有物、状态或能力依据。",
+                          "description": "稳定剧情线 ID。",
                           "minLength": 1,
                           "type": "string"
                         }
@@ -2975,7 +2942,6 @@
                           "description": "place/transfer 后唯一持有位置。",
                           "properties": {
                             "id": {
-                              "description": "已加载场景事实、持有物、状态或能力依据。",
                               "minLength": 1,
                               "type": "string"
                             },
@@ -2994,7 +2960,7 @@
                           "type": "object"
                         },
                         "item_id": {
-                          "description": "已加载场景事实、持有物、状态或能力依据。",
+                          "description": "重要物品稳定 ID。",
                           "minLength": 1,
                           "type": "string"
                         },
@@ -3006,7 +2972,7 @@
                           "type": "string"
                         },
                         "label": {
-                          "description": "已加载场景事实、持有物、状态或能力依据。",
+                          "description": "首次 place 时的玩家可见物品名。",
                           "minLength": 1,
                           "type": "string"
                         },
@@ -3036,7 +3002,7 @@
                           "type": "string"
                         },
                         "item_id": {
-                          "description": "已加载场景事实、持有物、状态或能力依据。",
+                          "description": "重要物品稳定 ID。",
                           "minLength": 1,
                           "type": "string"
                         },
@@ -3095,7 +3061,6 @@
                           "properties": {
                             "add": {
                               "items": {
-                                "description": "已加载场景事实、持有物、状态或能力依据。",
                                 "minLength": 1,
                                 "type": "string"
                               },
@@ -3104,7 +3069,6 @@
                             },
                             "remove": {
                               "items": {
-                                "description": "已加载场景事实、持有物、状态或能力依据。",
                                 "minLength": 1,
                                 "type": "string"
                               },
@@ -3128,7 +3092,6 @@
                           "properties": {
                             "add": {
                               "items": {
-                                "description": "已加载场景事实、持有物、状态或能力依据。",
                                 "minLength": 1,
                                 "type": "string"
                               },
@@ -3137,7 +3100,6 @@
                             },
                             "remove": {
                               "items": {
-                                "description": "已加载场景事实、持有物、状态或能力依据。",
                                 "minLength": 1,
                                 "type": "string"
                               },
@@ -3192,7 +3154,6 @@
                           "properties": {
                             "add": {
                               "items": {
-                                "description": "已加载场景事实、持有物、状态或能力依据。",
                                 "minLength": 1,
                                 "type": "string"
                               },
@@ -3201,7 +3162,6 @@
                             },
                             "remove": {
                               "items": {
-                                "description": "已加载场景事实、持有物、状态或能力依据。",
                                 "minLength": 1,
                                 "type": "string"
                               },
@@ -3230,7 +3190,6 @@
                           "properties": {
                             "add": {
                               "items": {
-                                "description": "已加载场景事实、持有物、状态或能力依据。",
                                 "minLength": 1,
                                 "type": "string"
                               },
@@ -3239,7 +3198,6 @@
                             },
                             "remove": {
                               "items": {
-                                "description": "已加载场景事实、持有物、状态或能力依据。",
                                 "minLength": 1,
                                 "type": "string"
                               },
@@ -3250,7 +3208,7 @@
                           "type": "object"
                         },
                         "scene_id": {
-                          "description": "已加载场景事实、持有物、状态或能力依据。",
+                          "description": "已允许场景的 guide ID。",
                           "minLength": 1,
                           "type": "string"
                         },
@@ -3307,7 +3265,7 @@
                       "additionalProperties": false,
                       "properties": {
                         "countdown_id": {
-                          "description": "已加载场景事实、持有物、状态或能力依据。",
+                          "description": "稳定倒计时 ID。",
                           "minLength": 1,
                           "type": "string"
                         },
@@ -3379,7 +3337,6 @@
                               "properties": {
                                 "ids": {
                                   "items": {
-                                    "description": "已加载场景事实、持有物、状态或能力依据。",
                                     "minLength": 1,
                                     "type": "string"
                                   },
@@ -3416,7 +3373,7 @@
                       "additionalProperties": false,
                       "properties": {
                         "countdown_id": {
-                          "description": "已加载场景事实、持有物、状态或能力依据。",
+                          "description": "稳定倒计时 ID。",
                           "minLength": 1,
                           "type": "string"
                         },
@@ -3455,6 +3412,7 @@
           },
           "checks": {},
           "events": {
+            "description": "可选字段；仅在至少有一项时发送。没有内容时必须完全省略该字段，不得发送空数组 []。 只用于确实存在且具有结构化影响范围的剧情事件；不得用于包装互不依赖的角色行动。",
             "items": {
               "additionalProperties": false,
               "properties": {
@@ -3509,7 +3467,6 @@
                       "properties": {
                         "ids": {
                           "items": {
-                            "description": "已加载场景事实、持有物、状态或能力依据。",
                             "minLength": 1,
                             "type": "string"
                           },
@@ -3533,7 +3490,6 @@
                   ]
                 },
                 "type": {
-                  "description": "已加载场景事实、持有物、状态或能力依据。",
                   "minLength": 1,
                   "type": "string"
                 }
@@ -3548,22 +3504,20 @@
             "type": "array"
           },
           "form_hash": {
-            "description": "已加载场景事实、持有物、状态或能力依据。",
             "minLength": 1,
             "type": "string"
           },
           "form_id": {
-            "description": "已加载场景事实、持有物、状态或能力依据。",
             "minLength": 1,
             "type": "string"
           },
           "gate_id": {
-            "description": "已加载场景事实、持有物、状态或能力依据。",
             "minLength": 1,
             "type": "string"
           },
           "operation": {},
           "rules_needed": {
+            "description": "可选字段；仅在至少有一项时发送。没有内容时必须完全省略该字段，不得发送空数组 []。 只请求当前 route 尚未稳定加载但本次确实需要的规则包。",
             "items": {
               "enum": [
                 "skills",
@@ -3626,7 +3580,6 @@
                 "type": "string"
               },
               "save_id": {
-                "description": "已加载场景事实、持有物、状态或能力依据。",
                 "minLength": 1,
                 "type": "string"
               }
@@ -3675,7 +3628,6 @@
           },
           "operation": {},
           "save_id": {
-            "description": "已加载场景事实、持有物、状态或能力依据。",
             "minLength": 1,
             "type": "string"
           }

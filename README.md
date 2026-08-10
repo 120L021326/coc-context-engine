@@ -4,7 +4,7 @@
 
 ## v5 上下文工程
 
-`coc_frame 5.0.0` 每轮按 canonical → route → volatile 重建上下文：
+`coc_frame 5.0.1` 每轮按 canonical → route → volatile 重建上下文：
 
 - Canonical：SOUL、Skill、核心规则、模组总览、角色卡和完整字段字典；
 - Route：所有 active 场景、待裁定目的地和结构化请求的规则；
@@ -20,6 +20,8 @@
 - `coc_context_session({"operation":"save|resume|discard",...})`
 
 一个角色与多个角色使用相同流程。战斗、追逐和倒计时自动建立全局行动门，等待所有能行动 PC。
+
+`play.submit` 的 `checks/events/rules_needed` 与 `play.continue` 的 `checks` 都是非空才发送的可选字段；没有内容时必须省略，不能发送 `[]`。能力检定可预先声明可选 `stakes.fumble`，引擎会把冻结骰点映射到本次实际适用的 stake。
 
 详见 [上下文工程说明](docs/上下文工程说明.md)、[插件说明](plugins/context_engine/coc_frame/README.md) 和 [调用案例](examples/context-tool-calls.json)。
 
