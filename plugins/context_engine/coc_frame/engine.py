@@ -175,10 +175,13 @@ class CocFrameEngine(ContextEngine):
             return json.dumps({"ok": True, "result": result}, ensure_ascii=False, sort_keys=True)
         except Exception as exc:
             payload: dict[str, Any] = {"ok": False, "error": str(exc)}
-            empty_repair = self._empty_optional_array_repair(name, args)
+            next_step = getattr(exc, "next_step", None)
+            if next_step:
+                payload["next_step"] = next_step
+            empty_repair = None if next_step else self._empty_optional_array_repair(name, args)
             if empty_repair:
                 payload["repair"] = empty_repair
-            elif name == "coc_context_play" and args.get("operation") == "resolve":
+            elif not next_step and name == "coc_context_play" and args.get("operation") == "resolve":
                 try:
                     repair = self._assembler().store.resolution_next_call(str(args.get("form_id", "")))
                     if repair:

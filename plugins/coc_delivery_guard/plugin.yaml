@@ -1,6 +1,7 @@
 name: coc-delivery-guard
-version: "1.0.0"
-description: Ensures committed CoC check and ruling lines reach the player without rewriting narrative prose.
+version: "2.0.0"
+description: Blocks post-resolution CoC calls and atomically replaces model output with committed delivery_text.
 hooks:
+  - pre_tool_call
   - post_tool_call
   - transform_llm_output

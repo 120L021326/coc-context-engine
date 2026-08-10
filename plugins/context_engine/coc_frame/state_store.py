@@ -19,6 +19,12 @@ from .routing import REQUESTABLE_RULES, select_rule_bundles
 from .state_contract import EFFECT_CONTRACTS, EFFECT_KINDS
 
 
+class PlayerTurnAlreadyStructuredError(ValueError):
+    """A player message may create or extend action gates only once."""
+
+    next_step = "wait_for_player"
+
+
 def _write(path: Path, value: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, temporary = tempfile.mkstemp(dir=path.parent, prefix=".state.", suffix=".tmp")
@@ -372,7 +378,7 @@ class StateStore:
             checks: dict[str, dict[str, Any]] = {}
             for check_id, check in (old.get("checks") or {}).items():
                 if not isinstance(check, dict): continue
-                allowed = {"kind", "actors", "trigger", "purpose", "hidden", "ability", "stakes", "expression", "total", "detail", "target", "difficulty", "level", "passed"}
+                allowed = {"kind", "actors", "trigger", "purpose", "hidden", "ability", "adjudication_basis", "stakes", "expression", "total", "detail", "target", "difficulty", "level", "passed"}
                 frozen = {key: deepcopy(value) for key, value in check.items() if key in allowed}
                 if "expression" not in frozen and check.get("dice"): frozen["expression"] = str(check["dice"])
                 checks[str(check_id)] = frozen
@@ -612,7 +618,7 @@ class StateStore:
             if ident in result: raise ValueError("check ID already exists; reuse the saved result instead of rerolling")
             kind = row["kind"]
             roll = _roll(row["dice"], row.get("target") if kind == "ability" else None, row.get("difficulty", "normal"), row.get("bonus", 0), row.get("penalty", 0))
-            roll.update({key: deepcopy(row[key]) for key in ("kind", "actors", "trigger", "purpose", "hidden", "ability", "stakes") if key in row}); result[ident] = roll
+            roll.update({key: deepcopy(row[key]) for key in ("kind", "actors", "trigger", "purpose", "hidden", "ability", "adjudication_basis", "stakes") if key in row}); result[ident] = roll
         return result
 
     def _new_gate(self, state: ContextState, actions: dict[str, Any], checks: Any, events: Any, rules_needed: list[str]) -> tuple[str, dict[str, Any]]:
@@ -665,7 +671,7 @@ class StateStore:
             if action["kind"] == "travel": allowed_scenes.add(action["travel"]["to"])
         next_version = state.state_version + 1 if form_state_version is None else form_state_version
         base = {
-            "form_id": f"form-{gate_id.removeprefix('gate-')}", "form_contract_version": 2, "state_version": next_version,
+            "form_id": f"form-{gate_id.removeprefix('gate-')}", "form_contract_version": 3, "state_version": next_version,
             "required_outcomes_for": sorted(actions),
             "required_whereabouts_for": sorted(name for name, action in actions.items() if action["kind"] == "travel"),
             "allowed_characters": sorted(set(actions) | {name for check in gate["checks_by_id"].values() for name in check.get("actors", [])}),
@@ -707,19 +713,40 @@ class StateStore:
         base["answer_template"] = {
             "action_outcomes": {name: locked_outcomes.get(name, "<填写该角色本次行动的确定结果>") for name in sorted(actions)},
             "effects": [],
+            "narration": {"blocks": [], "closing_mode": "ask_actions"},
         }
+        narration_groups: dict[str, dict[str, Any]] = {}
+        for character, action in sorted(actions.items()):
+            where = state.world.character_whereabouts[character]
+            if action["kind"] == "travel":
+                destination = action["travel"]["to"]
+                if int(action["travel"].get("required_ticks", 0) or 0) > 1:
+                    origin = where.get("origin_scene_id") if where["status"] == "traveling" else where.get("scene_id")
+                    scope = {"kind": "transit", "origin_scene_id": origin, "destination_scene_id": destination}
+                else:
+                    scope = {"kind": "scene", "scene_id": destination}
+            elif where["status"] == "traveling":
+                scope = {"kind": "transit", "origin_scene_id": where["origin_scene_id"], "destination_scene_id": where["destination_scene_id"]}
+            else:
+                scope = {"kind": "scene", "scene_id": where["scene_id"]}
+            key = json.dumps(scope, ensure_ascii=False, sort_keys=True)
+            group = narration_groups.setdefault(key, {"scope": scope, "characters": [], "text": ""})
+            group["characters"].append(character)
+        for group in narration_groups.values():
+            group["text"] = "\n".join(base["answer_template"]["action_outcomes"][name] for name in group["characters"])
+            base["answer_template"]["narration"]["blocks"].append(group)
         base["required_effect_slots"] = required_effect_slots
         base["field_help"] = {kind: deepcopy(EFFECT_CONTRACTS[kind]) for kind in base["allowed_effect_kinds"]}
-        base["instruction"] = "复制 next_call.arguments。locked_action_outcomes 已由引擎根据冻结骰点填好，必须逐字保留且禁止重新计算；只替换其余 action_outcomes 占位内容。每个 required_effect_slots 必须从 choose_exactly_one 复制一个完整 template 到 answers.effects 并替换占位内容；其他效果只使用 allowed_effect_kinds。普通确定性行动或已有检定结果不得重复写 keeper_ruling。"
+        base["instruction"] = "复制 next_call.arguments。locked_action_outcomes 必须逐字保留；替换其余 outcome 占位内容并填写最终 narration blocks。每个行动角色恰好出现一次，block scope 必须匹配 effects 生效后的实际去向，且冻结 outcome 必须逐字出现在对应 text。只使用允许的 effects；不得重新计算检定、难度或 stakes。"
         base["form_hash"] = self._form_digest(base)
         return base
 
     def _current_form(self, state: ContextState, gate_id: str, gate: dict[str, Any]) -> dict[str, Any] | None:
-        """Return the deterministic current form without mutating or rerolling a v5.0.1 gate."""
+        """Return the deterministic current form without mutating or rerolling an older gate."""
         form = gate.get("resolution_form")
         if not form:
             return None
-        if int(form.get("form_contract_version", 1)) >= 2:
+        if int(form.get("form_contract_version", 1)) >= 3:
             return form
         return self._form(state, gate_id, gate, form_state_version=state.state_version)
 
@@ -756,8 +783,8 @@ class StateStore:
     def _result(status: str, **values: Any) -> dict[str, Any]:
         return {"status": status, **values}
 
-    def _validate_form_answers(self, world: WorldState, gate: dict[str, Any], form: dict[str, Any], answers: Any) -> tuple[dict[str, str], list[dict[str, Any]]]:
-        if not isinstance(answers, dict) or set(answers).difference({"action_outcomes", "effects"}): raise ValueError("answers only accepts action_outcomes and effects")
+    def _validate_form_answers(self, world: WorldState, gate: dict[str, Any], form: dict[str, Any], answers: Any) -> tuple[dict[str, str], list[dict[str, Any]], dict[str, Any]]:
+        if not isinstance(answers, dict) or set(answers) != {"action_outcomes", "effects", "narration"}: raise ValueError("answers requires exactly action_outcomes, effects, and narration")
         outcomes = answers.get("action_outcomes")
         if not isinstance(outcomes, dict) or set(outcomes) != set(form["required_outcomes_for"]): raise ValueError("action_outcomes must cover exactly required_outcomes_for")
         if any(not str(value).strip() for value in outcomes.values()): raise ValueError("every action outcome must be non-empty")
@@ -765,6 +792,10 @@ class StateStore:
             if outcomes.get(character) != locked: raise ValueError(f"action_outcomes.{character} is locked by the frozen check; copy it exactly from next_call.arguments")
         effects = answers.get("effects", [])
         if not isinstance(effects, list): raise ValueError("answers.effects must be an array")
+        narration = answers.get("narration")
+        if not isinstance(narration, dict) or set(narration) != {"blocks", "closing_mode"}: raise ValueError("answers.narration requires exactly blocks and closing_mode")
+        if narration.get("closing_mode") not in {"ask_actions", "none"}: raise ValueError("narration.closing_mode must be ask_actions or none")
+        if not isinstance(narration.get("blocks"), list) or not narration["blocks"]: raise ValueError("narration.blocks must be a non-empty array")
         allowed_characters, allowed_scenes = set(form["allowed_characters"]), set(form["allowed_scene_ids"])
         travel_effects: list[str] = []; reposition_effects: list[str] = []
         allowed_refs = {kind: set(values) for kind, values in form.get("allowed_reference_ids", {}).items()}
@@ -797,7 +828,53 @@ class StateStore:
         if set(travel_effects) != required_travel or len(travel_effects) != len(required_travel): raise ValueError("every travel action requires exactly one arrived/blocked/traveling whereabouts_change")
         if len(reposition_effects) != len(set(reposition_effects)): raise ValueError("a character may have at most one repositioned whereabouts_change")
         if set(reposition_effects).intersection(required_travel): raise ValueError("a travel action cannot also use repositioned")
-        return {str(key): str(value) for key, value in outcomes.items()}, deepcopy(effects)
+        return {str(key): str(value) for key, value in outcomes.items()}, deepcopy(effects), deepcopy(narration)
+
+    @staticmethod
+    def _validate_narration(world: WorldState, form: dict[str, Any], outcomes: dict[str, str], narration: dict[str, Any]) -> None:
+        seen: list[str] = []
+        allowed_scenes = set(form["allowed_scene_ids"])
+        locked = form.get("locked_action_outcomes", {})
+        for block in narration["blocks"]:
+            if not isinstance(block, dict) or set(block) != {"scope", "characters", "text"}: raise ValueError("each narration block requires exactly scope, characters, and text")
+            characters, text = block.get("characters"), str(block.get("text", "")).strip()
+            if not isinstance(characters, list) or not characters or len(characters) != len(set(characters)): raise ValueError("narration block characters must be a non-empty unique array")
+            if not text: raise ValueError("narration block text must be non-empty")
+            scope = block.get("scope")
+            if not isinstance(scope, dict): raise ValueError("narration block scope must be an object")
+            kind = scope.get("kind")
+            if kind == "scene":
+                if set(scope) != {"kind", "scene_id"} or scope.get("scene_id") not in allowed_scenes: raise ValueError("scene narration scope is invalid or outside this form")
+            elif kind == "transit":
+                if set(scope) != {"kind", "origin_scene_id", "destination_scene_id"}: raise ValueError("transit narration scope requires origin_scene_id and destination_scene_id")
+                if scope.get("origin_scene_id") not in allowed_scenes or scope.get("destination_scene_id") not in allowed_scenes: raise ValueError("transit narration scope is outside this form")
+            else: raise ValueError("narration scope kind must be scene or transit")
+            for character in characters:
+                if character not in outcomes: raise ValueError("narration block contains a character outside required outcomes")
+                where = world.character_whereabouts[character]
+                expected = ({"kind": "scene", "scene_id": where["scene_id"]} if where["status"] == "at_scene" else {"kind": "transit", "origin_scene_id": where["origin_scene_id"], "destination_scene_id": where["destination_scene_id"]})
+                if scope != expected: raise ValueError(f"narration scope does not match post-resolution whereabouts for {character}")
+                if character in locked and locked[character] not in text: raise ValueError(f"narration text for {character} must contain its locked action outcome verbatim")
+                seen.append(character)
+        if sorted(seen) != sorted(outcomes) or len(seen) != len(set(seen)): raise ValueError("every action character must appear in exactly one narration block")
+
+    @staticmethod
+    def _delivery_text(world: WorldState, packet: dict[str, Any], narration: dict[str, Any]) -> str:
+        parts = list(packet.get("required_display_lines", []))
+        blocks = narration["blocks"]
+        for block in blocks:
+            if len(blocks) > 1:
+                scope = block["scope"]
+                place = Path(scope["scene_id"]).stem if scope["kind"] == "scene" else f"途中：{Path(scope['origin_scene_id']).stem} → {Path(scope['destination_scene_id']).stem}"
+                parts.append(f"【{place}｜{'、'.join(block['characters'])}】\n{block['text'].strip()}")
+            else:
+                parts.append(block["text"].strip())
+        if narration["closing_mode"] == "ask_actions":
+            names = world.eligible_characters()
+            if names:
+                subject = names[0] if len(names) == 1 else "、".join(names[:-1]) + "和" + names[-1]
+                parts.append(f"{subject}接下来{'分别' if len(names) > 1 else ''}怎么行动？")
+        return "\n\n".join(part for part in parts if str(part).strip())
 
     @staticmethod
     def _upsert_or_remove(container: dict[str, Any], effect: dict[str, Any], id_field: str, record: dict[str, Any]) -> None:
@@ -936,20 +1013,23 @@ class StateStore:
             if row["remaining_ticks"] <= 0: del world.global_clock["countdowns"][ident]
         world.recover_eligibility()
 
-    def _narration_packet(self, gate: dict[str, Any], outcomes: dict[str, str], effects: list[dict[str, Any]]) -> dict[str, Any]:
+    def _narration_packet(self, gate: dict[str, Any], outcomes: dict[str, str], effects: list[dict[str, Any]], narration: dict[str, Any]) -> dict[str, Any]:
         visible_checks = {ident: row for ident, row in gate["checks_by_id"].items() if not row.get("hidden", False)}
         rulings = [effect for effect in effects if effect["kind"] == "keeper_ruling"]
         required_lines = []
         level_labels = {"critical": "大成功", "extreme": "极限成功", "hard": "困难成功", "success": "成功", "fail": "失败", "fumble": "大失败"}
         for ident, row in visible_checks.items():
             actors = "、".join(row.get("actors", [])); ability = row.get("ability", row.get("purpose", "效果骰")); target = f" {row['target']}" if "target" in row else ""
-            level = str(row.get("level", "结果")); required_lines.append(f"【检定】{actors}｜{ability}{target}｜{row['expression']}={row['total']}｜{level_labels.get(level, level)}" )
+            difficulty = f"｜难度 {row['difficulty']}" if row.get("kind") == "ability" else ""
+            basis = f"（{row['adjudication_basis']}）" if row.get("adjudication_basis") else ""
+            level = str(row.get("level", "结果")); required_lines.append(f"【检定】{actors}｜{ability}{target}{difficulty}{basis}｜{row['expression']}={row['total']}｜{level_labels.get(level, level)}" )
         for row in rulings: required_lines.append(f"【裁定】{row['character']}｜{row['basis']}｜{row['result']}")
         return {
             "actions": deepcopy(gate["actions_by_character"]), "checks": visible_checks, "action_outcomes": outcomes,
             "applicable_stake_by_check": self._applicable_stake_by_check(gate),
             "keeper_rulings": rulings, "committed_effects": deepcopy(effects), "required_display_lines": required_lines,
-            "instruction": "仅叙述本 packet 与叙事安全 route 的玩家可读内容。不得补充未提交线索。PC 始终使用精确角色名，不使用你、你们、两位等代称。",
+            "narration": deepcopy(narration),
+            "instruction": "这是已经原子提交的唯一叙事交付数据；不得重新创作或再次调用 CoC 工具。",
         }
 
     def play(self, operation: str, gate_id: str | None = None, form_id: str | None = None, state_version: int | None = None, form_hash: str | None = None, actions: Any = None, checks: Any = None, events: Any = None, rules_needed: Any = None, answers: Any = None, dialogue_turn: int = 0) -> dict[str, Any]:
@@ -965,7 +1045,7 @@ class StateStore:
                 gate["resolution_form"] = form
                 if int(state_version or -1) != state.state_version or int(state_version or -1) != int(form["state_version"]): raise ValueError("resolution form is stale; use the returned repair template")
                 if str(form_hash or "") != str(form["form_hash"]): raise ValueError("resolution form hash does not match; copy form_hash from next_call.arguments")
-                outcomes, effects = self._validate_form_answers(world, gate, form, answers)
+                outcomes, effects, narration = self._validate_form_answers(world, gate, form, answers)
                 next_state = deepcopy(state); next_world = next_state.world
                 sequence = next_state.event_cursor + 1; event_id = f"event-{sequence:06d}"
                 for effect in effects:
@@ -973,11 +1053,17 @@ class StateStore:
                         effect["source_event_id"] = event_id
                 self._apply_effects(next_world, gate, effects)
                 if gate["clock_scope"] == "global": self._advance_clock(next_world)
+                self._validate_narration(next_world, form, outcomes, narration)
                 next_world.pending_action_gates.pop(gate_id, None); next_world.dialogue_cursor["committed_turn"] = max(next_world.dialogue_cursor["committed_turn"], dialogue_turn)
-                event = {"schema_version": 1, "sequence": sequence, "event_id": event_id, "kind": "resolved_action_gate", "gate_id": gate_id, "gate": deepcopy(gate), "action_outcomes": outcomes, "effects": deepcopy(effects), "created_at": datetime.now().astimezone().isoformat(timespec="seconds"), "state_version_after": state.state_version + 1}
+                packet = self._narration_packet(gate, outcomes, effects, narration)
+                delivery_text = self._delivery_text(next_world, packet, narration)
+                packet["delivery_text"] = delivery_text
+                event = {"schema_version": 1, "sequence": sequence, "event_id": event_id, "kind": "resolved_action_gate", "gate_id": gate_id, "gate": deepcopy(gate), "action_outcomes": outcomes, "effects": deepcopy(effects), "narration": deepcopy(narration), "delivery_text": delivery_text, "created_at": datetime.now().astimezone().isoformat(timespec="seconds"), "state_version_after": state.state_version + 1}
                 self._append_event(event); next_state.event_cursor = sequence; self._commit_state(next_state)
-                packet = self._narration_packet(gate, outcomes, effects)
-                return self._result("resolved", gate_id=gate_id, event_id=event_id, next_call={"tool": None, "operation": "narrate"}, narration_packet=packet)
+                return self._result("resolved", gate_id=gate_id, event_id=event_id, next_call={"tool": None, "operation": "narrate"}, narration_packet=packet, delivery_text=delivery_text)
+
+            if dialogue_turn > 0 and dialogue_turn <= int(world.dialogue_cursor.get("committed_turn", 0)):
+                raise PlayerTurnAlreadyStructuredError("当前玩家消息已经结构化提交；等待新的玩家输入")
 
             action_map = self._actions(world, actions)
             if operation == "submit":
@@ -1009,9 +1095,11 @@ class StateStore:
                 check_actors = {name for row in checks or [] for name in row.get("actors", [])}
                 if not check_actors <= set(action_map): raise ValueError("continue checks must belong to newly supplied actions")
                 gate["actions_by_character"].update(action_map); gate["checks_by_id"] = self._checks(checks, gate["checks_by_id"]); gate["rule_bundle_ids"] = unique(gate.get("rule_bundle_ids", []) + requested_rules)
+                gate["scene_ids"] = unique(gate.get("scene_ids", []) + [world.character_scene(name) for name in action_map])
             else: raise ValueError("operation must be submit, continue, or resolve")
 
             missing = sorted(set(gate["required_characters"]).difference(gate["actions_by_character"]))
+            world.dialogue_cursor["committed_turn"] = max(int(world.dialogue_cursor.get("committed_turn", 0)), dialogue_turn)
             if missing:
                 gate["status"] = "collecting_actions"; gate["resolution_form"] = None; world.pending_action_gates[gate_id] = gate; self._commit_state(state)
                 return self._result("waiting_for", gate_id=gate_id, waiting_for=missing, next_call=self._next_for_gate(gate_id, gate))

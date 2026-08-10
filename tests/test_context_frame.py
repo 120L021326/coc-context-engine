@@ -45,6 +45,7 @@ class Fixture(unittest.TestCase):
 
     def tearDown(self): self.temp.cleanup()
     def call(self, name, args): return json.loads(self.engine.handle_tool_call(name, args))
+    def call_with_messages(self, name, args, messages): return json.loads(self.engine.handle_tool_call(name, args, messages=messages))
 
     def start(self, characters=("ming",)):
         result = self.call("coc_context_setup", {"operation": "start", "module": "demo", "characters": list(characters)})
@@ -63,13 +64,46 @@ class Fixture(unittest.TestCase):
         state = ContextState(state_version=1, lifecycle_state="active", world=world); self.store.save(state); return state
 
     def submit(self, actions, **extra):
+        if "checks" in extra:
+            normalized = []
+            for check in extra["checks"]:
+                check = deepcopy_json(check)
+                if check.get("kind") == "ability":
+                    check.setdefault("difficulty", "normal")
+                    check.setdefault("adjudication_basis", "测试场景事实、行动方法与角色能力支持该难度")
+                normalized.append(check)
+            extra["checks"] = normalized
         result = self.call("coc_context_play", {"operation": "submit", "actions": actions, **extra})
         self.assertTrue(result["ok"], result); return result["result"]
 
-    def resolve(self, ready, outcomes, effects=None):
+    def resolution_answers(self, ready, outcomes, effects=None):
         args = deepcopy_json(ready["next_call"]["arguments"])
-        locked = ready["next_call"]["resolution_form"].get("locked_action_outcomes", {})
-        args["answers"] = {"action_outcomes": {**outcomes, **locked}, "effects": effects or []}
+        form = ready["next_call"]["resolution_form"]
+        locked = form.get("locked_action_outcomes", {})
+        final_outcomes = {**outcomes, **locked}; final_effects = effects or []
+        state = self.store.load_active(); gate = state.world.pending_action_gates[ready["gate_id"]]
+        groups = {}
+        for character in form["required_outcomes_for"]:
+            where = deepcopy_json(state.world.character_whereabouts[character])
+            change = next((row for row in final_effects if row.get("kind") == "whereabouts_change" and row.get("character") == character), None)
+            if change:
+                if change["status"] in {"arrived", "repositioned"}:
+                    where = {"status": "at_scene", "scene_id": change["scene_id"]}
+                elif change["status"] == "blocked":
+                    if where["status"] == "traveling": where = {"status": "at_scene", "scene_id": where["origin_scene_id"]}
+                elif change["status"] == "traveling":
+                    origin = where["origin_scene_id"] if where["status"] == "traveling" else where["scene_id"]
+                    where = {"status": "traveling", "origin_scene_id": origin, "destination_scene_id": change["destination_scene_id"]}
+            scope = ({"kind": "scene", "scene_id": where["scene_id"]} if where["status"] == "at_scene" else {"kind": "transit", "origin_scene_id": where["origin_scene_id"], "destination_scene_id": where["destination_scene_id"]})
+            key = json.dumps(scope, ensure_ascii=False, sort_keys=True)
+            block = groups.setdefault(key, {"scope": scope, "characters": [], "text": ""})
+            block["characters"].append(character)
+        for block in groups.values(): block["text"] = "\n".join(final_outcomes[name] for name in block["characters"])
+        args["answers"] = {"action_outcomes": final_outcomes, "effects": final_effects, "narration": {"blocks": list(groups.values()), "closing_mode": "ask_actions"}}
+        return args
+
+    def resolve(self, ready, outcomes, effects=None):
+        args = self.resolution_answers(ready, outcomes, effects)
         result = self.call("coc_context_play", args); self.assertTrue(result["ok"], result); return result["result"]
 
 
@@ -96,7 +130,7 @@ class ContextV5Tests(Fixture):
         valid = [
             {"operation": "submit", "actions": [{"character": "ming", "kind": "act", "intent": "观察"}]},
             {"operation": "continue", "gate_id": "gate-1", "actions": [{"character": "hong", "kind": "pass"}]},
-            {"operation": "resolve", "form_id": "form-1", "state_version": 2, "form_hash": "hash-1", "answers": {"action_outcomes": {"ming": "完成"}, "effects": []}},
+            {"operation": "resolve", "form_id": "form-1", "state_version": 2, "form_hash": "hash-1", "answers": {"action_outcomes": {"ming": "完成"}, "effects": [], "narration": {"blocks": [{"scope": {"kind": "scene", "scene_id": "a.md"}, "characters": ["ming"], "text": "完成"}], "closing_mode": "ask_actions"}}},
         ]
         for row in valid: jsonschema.validate(row, schema)
         with self.assertRaises(jsonschema.ValidationError): jsonschema.validate({**valid[0], "answers": {}}, schema)
@@ -110,6 +144,14 @@ class ContextV5Tests(Fixture):
         self.assertEqual(self.store.load_state().to_dict(), before)
         repaired = self.call(rejected["repair"]["tool"], rejected["repair"]["arguments"])
         self.assertTrue(repaired["ok"], repaired)
+
+    def test_ability_check_requires_explicit_difficulty_and_basis(self):
+        schema = self.schemas()["coc_context_play"]
+        check = {"id": "spot", "kind": "ability", "ability": "侦查", "target": 45, "dice": "1d100", "actors": ["ming"], "trigger": "declared", "purpose": "寻找划痕", "stakes": {"success": "发现划痕", "failure": "没有发现划痕"}}
+        call = {"operation": "submit", "actions": [{"character": "ming", "kind": "act", "intent": "检查墙面"}], "checks": [check]}
+        with self.assertRaises(jsonschema.ValidationError): jsonschema.validate(call, schema)
+        check.update(difficulty="normal", adjudication_basis="光线充足且侦查方法适用")
+        jsonschema.validate(call, schema)
 
     def test_continue_empty_checks_gets_repair_without_changing_the_gate(self):
         self.active_state(scenes={"ming": "combat.md", "hong": "combat.md"})
@@ -203,7 +245,7 @@ class ContextV5Tests(Fixture):
         with patch("coc_frame.state_store.random.randint", return_value=69):
             ready = self.submit([{"character": "ming", "kind": "act", "intent": "尝试撬开门锁"}], checks=[check])
         form = ready["next_call"]["resolution_form"]
-        self.assertEqual(form["form_contract_version"], 2); self.assertEqual(form["locked_action_outcomes"], {"ming": "ming 打开门锁"})
+        self.assertEqual(form["form_contract_version"], 3); self.assertEqual(form["locked_action_outcomes"], {"ming": "ming 打开门锁"})
         self.assertEqual(ready["next_call"]["arguments"]["answers"]["action_outcomes"]["ming"], "ming 打开门锁")
         before = self.store.load_state().to_dict(); bad = deepcopy_json(ready["next_call"]["arguments"]); bad["answers"]["action_outcomes"]["ming"] = "门锁没有打开"
         rejected = self.call("coc_context_play", bad); self.assertFalse(rejected["ok"]); self.assertIn("locked", rejected["error"]); self.assertEqual(self.store.load_state().to_dict(), before)
@@ -213,7 +255,7 @@ class ContextV5Tests(Fixture):
     def test_fumble_stake_is_optional_and_unknown_stake_fields_are_rejected(self):
         schema = self.schemas()["coc_context_play"]
         base = {"operation": "submit", "actions": [{"character": "ming", "kind": "act", "intent": "撬锁"}]}
-        check = {"id": "lock", "kind": "ability", "ability": "机械维修", "target": 70, "dice": "1d100", "actors": ["ming"], "trigger": "declared", "purpose": "撬开门锁", "stakes": {"success": "打开", "failure": "未打开", "fumble": "工具卡死"}}
+        check = {"id": "lock", "kind": "ability", "ability": "机械维修", "target": 70, "difficulty": "normal", "adjudication_basis": "门锁结构与机械维修能力支持普通难度", "dice": "1d100", "actors": ["ming"], "trigger": "declared", "purpose": "撬开门锁", "stakes": {"success": "打开", "failure": "未打开", "fumble": "工具卡死"}}
         jsonschema.validate({**base, "checks": [check]}, schema)
         invalid = deepcopy_json(check); invalid["stakes"]["critical"] = "额外好处"
         with self.assertRaises(jsonschema.ValidationError): jsonschema.validate({**base, "checks": [invalid]}, schema)
@@ -290,6 +332,29 @@ class ContextV5Tests(Fixture):
         self.assertTrue(continued["ok"]); ready = continued["result"]; self.assertEqual(ready["status"], "ready_to_resolve")
         self.resolve(ready, {"hong": "完成闪避", "ming": "明确放弃行动"}); self.assertEqual(self.store.load_active().world.global_clock["tick"], 1)
 
+    def test_one_player_message_owns_only_one_submit_but_may_resolve(self):
+        self.start(); messages = [{"role": "user", "content": "ming 检查桌面"}]
+        first = self.call_with_messages("coc_context_play", {"operation": "submit", "actions": [{"character": "ming", "kind": "act", "intent": "检查桌面"}]}, messages)
+        self.assertTrue(first["ok"], first); self.assertEqual(self.store.load_active().world.dialogue_cursor["committed_turn"], 1)
+        before = self.store.load_state().to_dict()
+        duplicate = self.call_with_messages("coc_context_play", {"operation": "submit", "actions": [{"character": "ming", "kind": "act", "intent": "又检查墙面"}]}, messages)
+        self.assertFalse(duplicate["ok"]); self.assertEqual(duplicate["next_step"], "wait_for_player"); self.assertNotIn("repair", duplicate); self.assertEqual(self.store.load_state().to_dict(), before)
+        ready = first["result"]; resolve_args = self.resolution_answers(ready, {"ming": "ming 检查了桌面"})
+        resolved = self.call_with_messages("coc_context_play", resolve_args, messages); self.assertTrue(resolved["ok"], resolved)
+        later = messages + [{"role": "assistant", "content": resolved["result"]["delivery_text"]}, {"role": "user", "content": "ming 检查墙面"}]
+        next_submit = self.call_with_messages("coc_context_play", {"operation": "submit", "actions": [{"character": "ming", "kind": "act", "intent": "检查墙面"}]}, later)
+        self.assertTrue(next_submit["ok"], next_submit)
+
+    def test_continue_requires_a_later_real_player_message(self):
+        self.active_state(scenes={"ming": "combat.md", "hong": "combat.md"})
+        first_messages = [{"role": "user", "content": "hong 闪避"}]
+        waiting = self.call_with_messages("coc_context_play", {"operation": "submit", "actions": [{"character": "hong", "kind": "act", "intent": "闪避"}]}, first_messages)["result"]
+        same_turn = self.call_with_messages("coc_context_play", {"operation": "continue", "gate_id": waiting["gate_id"], "actions": [{"character": "ming", "kind": "pass"}]}, first_messages)
+        self.assertFalse(same_turn["ok"]); self.assertEqual(same_turn["next_step"], "wait_for_player")
+        later = first_messages + [{"role": "assistant", "content": "ming 尚未声明"}, {"role": "user", "content": "ming 放弃行动"}]
+        continued = self.call_with_messages("coc_context_play", {"operation": "continue", "gate_id": waiting["gate_id"], "actions": [{"character": "ming", "kind": "pass"}]}, later)
+        self.assertTrue(continued["ok"], continued); self.assertEqual(continued["result"]["status"], "ready_to_resolve")
+
     def test_ineligible_pc_is_excluded_and_recovers_at_tick(self):
         self.active_state(scenes={"ming": "a.md", "hong": "combat.md"}, eligibility={"ming": {"can_act": False, "reason": "昏迷", "restore_at_tick": 1}})
         ready = self.submit([{"character": "hong", "kind": "pass"}]); self.assertEqual(ready["status"], "ready_to_resolve")
@@ -307,7 +372,7 @@ class ContextV5Tests(Fixture):
     def test_resolution_rejects_unknown_structural_reference_atomically(self):
         self.start(); ready = self.submit([{"character": "ming", "kind": "act", "intent": "调查"}]); before = self.store.load_state().to_dict()
         effect = {"kind": "world_fact_change", "operation": "upsert", "fact_id": "fact-1", "statement": "发现痕迹", "visibility": "shared", "subject_refs": [{"type": "item", "id": "never-created"}]}
-        args = deepcopy_json(ready["next_call"]["arguments"]); args["answers"] = {"action_outcomes": {"ming": "发现痕迹"}, "effects": [effect]}
+        args = self.resolution_answers(ready, {"ming": "发现痕迹"}, [effect])
         result = self.call("coc_context_play", args); self.assertFalse(result["ok"]); self.assertEqual(self.store.load_state().to_dict(), before)
 
     def test_item_placement_is_explicit_and_mechanically_consistent(self):
@@ -327,7 +392,8 @@ class ContextV5Tests(Fixture):
         self.assertEqual(self.store.load_state().lifecycle_state, "idle")
         resumed = self.call("coc_context_session", {"operation": "resume", "save_id": saved["id"]}); self.assertEqual(resumed["result"]["next_step"], "narrate_resume")
         gate_id, gate = next(iter(self.store.load_active().world.pending_action_gates.items())); self.assertEqual(gate["resolution_form"]["form_id"], ready["next_call"]["resolution_form"]["form_id"])
-        resumed_call = self.store.pending_next_call(gate_id); resumed_call["arguments"]["answers"] = {"action_outcomes": {"ming": "恢复后完成检查"}, "effects": []}
+        resumed_call = self.store.pending_next_call(gate_id)
+        resumed_ready = {"gate_id": gate_id, "next_call": resumed_call}; resumed_call["arguments"] = self.resolution_answers(resumed_ready, {"ming": "恢复后完成检查"})
         result = self.call("coc_context_play", resumed_call["arguments"]); self.assertTrue(result["ok"], result)
 
     def test_v501_pending_form_is_rebuilt_without_reroll_or_state_mutation(self):
@@ -335,9 +401,9 @@ class ContextV5Tests(Fixture):
         with patch("coc_frame.state_store.random.randint", return_value=31):
             ready = self.submit([{"character": "ming", "kind": "act", "intent": "检查墙面"}], checks=[check])
         state = self.store.load_active(); gate_id, gate = next(iter(state.world.pending_action_gates.items())); old_form = deepcopy_json(gate["resolution_form"])
-        old_form.pop("form_contract_version"); old_form.pop("locked_action_outcomes"); old_form["answer_template"]["action_outcomes"]["ming"] = "<填写该角色本次行动的确定结果>"; old_form["form_hash"] = self.store._form_digest(old_form)
+        old_form["form_contract_version"] = 2; old_form.pop("locked_action_outcomes"); old_form["answer_template"].pop("narration", None); old_form["answer_template"]["action_outcomes"]["ming"] = "<填写该角色本次行动的确定结果>"; old_form["form_hash"] = self.store._form_digest(old_form)
         gate["resolution_form"] = old_form; self.store.save(state); before = self.store.load_state().to_dict()
-        upgraded = self.store.pending_next_call(gate_id); self.assertEqual(upgraded["resolution_form"]["form_contract_version"], 2); self.assertEqual(upgraded["resolution_form"]["locked_action_outcomes"], {"ming": "发现刻痕"})
+        upgraded = self.store.pending_next_call(gate_id); self.assertEqual(upgraded["resolution_form"]["form_contract_version"], 3); self.assertEqual(upgraded["resolution_form"]["locked_action_outcomes"], {"ming": "发现刻痕"})
         self.assertEqual(self.store.load_state().to_dict(), before); self.assertEqual(upgraded["resolution_form"]["state_version"], before["state_version"])
         self.assertEqual(self.store.load_active().world.pending_action_gates[gate_id]["checks_by_id"]["spot"]["total"], 31)
 
@@ -358,25 +424,54 @@ class ContextV5Tests(Fixture):
         index = json.loads((self.coc / "saves/event_index.json").read_text(encoding="utf-8")); self.assertEqual(index["entries"][0]["characters"], ["ming"])
         self.assertEqual([row["event_id"] for row in self.store.relevant_events({"ming"}, recent=0)], ["event-000001"])
 
+    def test_resolution_atomically_commits_narration_and_delivery_text(self):
+        self.start(); ready = self.submit([{"character": "ming", "kind": "act", "intent": "调查"}]); resolved = self.resolve(ready, {"ming": "ming 完成调查"})
+        event = self.store.relevant_events({"ming"}, recent=0)[0]
+        self.assertEqual(event["narration"]["blocks"][0]["characters"], ["ming"])
+        self.assertEqual(event["delivery_text"], resolved["delivery_text"]); self.assertIn("ming 完成调查", resolved["delivery_text"])
+
+    def test_narration_scope_coverage_and_locked_outcome_are_atomic(self):
+        self.start(); check = {"id": "spot", "kind": "ability", "ability": "侦查", "target": 60, "dice": "1d100", "actors": ["ming"], "trigger": "declared", "purpose": "寻找刻痕", "stakes": {"success": "ming 发现刻痕", "failure": "ming 没有发现刻痕"}}
+        with patch("coc_frame.state_store.random.randint", return_value=31): ready = self.submit([{"character": "ming", "kind": "act", "intent": "检查墙面"}], checks=[check])
+        before = self.store.load_state().to_dict(); base = self.resolution_answers(ready, {"ming": "会被锁定值覆盖"})
+        bad_cases = []
+        missing_locked = deepcopy_json(base); missing_locked["answers"]["narration"]["blocks"][0]["text"] = "墙面没有变化"; bad_cases.append(missing_locked)
+        wrong_scene = deepcopy_json(base); wrong_scene["answers"]["narration"]["blocks"][0]["scope"]["scene_id"] = "b.md"; bad_cases.append(wrong_scene)
+        duplicate = deepcopy_json(base); duplicate["answers"]["narration"]["blocks"].append(deepcopy_json(duplicate["answers"]["narration"]["blocks"][0])); bad_cases.append(duplicate)
+        for args in bad_cases:
+            rejected = self.call("coc_context_play", args); self.assertFalse(rejected["ok"]); self.assertEqual(self.store.load_state().to_dict(), before)
+
+    def test_active_canonical_always_contains_core_check_and_skills(self):
+        self.start(); self.engine.select_context([{"role": "user", "content": "ming 调查"}], conversation_messages=[])
+        sources = self.engine.get_status()["sources"]
+        self.assertTrue(any(source.endswith("01-核心检定.md") for source in sources)); self.assertTrue(any(source.endswith("03-技能表.md") for source in sources))
+
+    def test_resume_frame_does_not_replay_player_entry_prose(self):
+        self.start(); saved = self.call("coc_context_session", {"operation": "save", "close": True})["result"]
+        incoming = "恢复"; resume = self.call("coc_context_session", {"operation": "resume", "save_id": saved["id"]})
+        tool = {"role": "tool", "name": "coc_context_session", "content": json.dumps(resume, ensure_ascii=False)}; messages = [{"role": "user", "content": incoming}, tool]
+        assembled = self.engine.select_context(messages, conversation_messages=messages); text = "\n".join(str(row.get("content", "")) for row in assembled)
+        self.assertIn("Resume-safe route", text); self.assertNotIn("VISIBLE_a.md", text); self.assertNotIn("SECRET_a.md", text)
+
     def test_route_loads_active_and_destination_guides_not_notes(self):
         self.start(); self.submit([{"character": "ming", "kind": "travel", "intent": "去 B", "travel": {"to": "b.md"}}])
         assembled = self.engine.select_context([{"role": "user", "content": "继续"}], conversation_messages=[]); text = "\n".join(str(row.get("content", "")) for row in assembled)
         self.assertIn("V5 STATE FIELD DICTIONARY", text); self.assertIn('"schema_version": 5', text); self.assertTrue(any(source.endswith("/b.md") for source in self.engine.get_status()["sources"])); self.assertFalse(any(source.endswith("核对笔记.md") for source in self.engine.get_status()["sources"]))
 
-    def test_narration_mode_loads_only_player_readable_scene_and_committed_packet(self):
+    def test_committed_delivery_mode_loads_only_the_atomic_delivery_contract(self):
         self.start(); ready = self.submit([{"character": "ming", "kind": "act", "intent": "调查墙面"}]); resolved = self.resolve(ready, {"ming": "ming 发现已提交刻痕"})
         incoming = "ming 调查墙面"; tool = {"role": "tool", "name": "coc_context_play", "content": json.dumps({"ok": True, "result": resolved}, ensure_ascii=False)}; messages = [{"role": "user", "content": incoming}, tool]
         assembled = self.engine.select_context(messages, conversation_messages=messages); text = "\n".join(str(row.get("content", "")) for row in assembled)
-        self.assertIn("VISIBLE_a.md", text); self.assertIn("ming 发现已提交刻痕", text)
-        for forbidden in ("SECRET_a.md", "HIDDEN_a.md", "OVERVIEW_SECRET"):
+        self.assertIn("<<COC_DELIVERY_READY>>", text); self.assertIn("ming 发现已提交刻痕", text)
+        for forbidden in ("VISIBLE_a.md", "SECRET_a.md", "HIDDEN_a.md", "OVERVIEW_SECRET", "V5 STATE FIELD DICTIONARY", "COMPLETE CURRENT STATE"):
             self.assertNotIn(forbidden, text)
-        self.assertIn("===== RELEVANT COMMITTED EVENTS =====\n[]", text)
+        self.assertEqual(len(assembled), 1)
 
-    def test_narration_mode_fails_closed_when_player_readable_section_is_missing(self):
+    def test_committed_delivery_does_not_read_a_scene_without_player_prose(self):
         self.active_state(scenes={"ming": "bad.md"}); (self.guide / "bad.md").write_text("# bad\n\n## 守秘人隐藏信息\nSECRET_ONLY", encoding="utf-8")
-        incoming = "继续"; tool = {"role": "tool", "name": "coc_context_play", "content": json.dumps({"ok": True, "result": {"status": "resolved", "narration_packet": {"action_outcomes": {"ming": "完成"}}}}, ensure_ascii=False)}; messages = [{"role": "user", "content": incoming}, tool]
+        incoming = "继续"; tool = {"role": "tool", "name": "coc_context_play", "content": json.dumps({"ok": True, "result": {"status": "resolved", "delivery_text": "已提交文本"}}, ensure_ascii=False)}; messages = [{"role": "user", "content": incoming}, tool]
         assembled = self.engine.select_context(messages, conversation_messages=messages); text = "\n".join(str(row.get("content", "")) for row in assembled)
-        self.assertIn("coc-context-error", text); self.assertNotIn("SECRET_ONLY", text)
+        self.assertIn("已提交文本", text); self.assertNotIn("SECRET_ONLY", text)
 
     def test_rules_are_structural_not_keyword_matched(self):
         state = self.start(); self.assertNotIn("sanity", select_rule_bundles(state)); self.engine.select_context([{"role": "user", "content": "理智治疗战斗"}], conversation_messages=[]); self.assertNotIn("05-理智与疯狂.md", self.engine.get_status()["sources"])
@@ -402,11 +497,13 @@ class ContextV5Tests(Fixture):
         ruling = next(row for row in resolve["properties"]["answers"]["properties"]["effects"]["items"]["oneOf"] if row["properties"]["kind"]["enum"] == ["keeper_ruling"])
         self.assertIn("普通确定性行动", ruling["description"]); self.assertIn("重复检定结果", ruling["description"])
 
-    def test_delivery_guard_prepends_missing_lines_once(self):
+    def test_delivery_guard_blocks_tools_then_replaces_output_once(self):
         path = REPO_ROOT / "plugins/coc_delivery_guard/__init__.py"; spec = importlib.util.spec_from_file_location("guard_test", path); module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
-        payload = json.dumps({"ok": True, "result": {"status": "resolved", "narration_packet": {"required_display_lines": ["【检定】小明｜侦查"]}}}, ensure_ascii=False)
+        payload = json.dumps({"ok": True, "result": {"status": "resolved", "delivery_text": "【检定】小明｜侦查\n\n小明看向墙面。"}}, ensure_ascii=False)
         module._after_tool(tool_name="coc_context_play", result=payload, session_id="s")
-        self.assertEqual(module._transform(response_text="小明看向墙面。", session_id="s"), "【检定】小明｜侦查\n\n小明看向墙面。")
+        self.assertEqual(module._before_tool(tool_name="coc_context_play", session_id="s"), {"action": "block", "message": "当前玩家回合已经结算，只能交付 committed narration。"})
+        self.assertEqual(module._before_tool(tool_name="coc_context_session", session_id="s")["action"], "block")
+        self.assertEqual(module._transform(response_text="模型额外创作的文本", session_id="s"), "【检定】小明｜侦查\n\n小明看向墙面。")
         self.assertIsNone(module._transform(response_text="小明继续。", session_id="s"))
 
     def test_schema_snapshot_and_examples_are_current(self):

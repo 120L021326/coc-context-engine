@@ -10,13 +10,13 @@
 
 ## v5 上下文工程
 
-`coc_frame 5.0.2` 每轮按 canonical → route → volatile 重建上下文：
+`coc_frame 5.1.0` 每轮按 canonical → route → volatile 重建上下文：
 
-- Canonical：SOUL、Skill、核心规则、模组总览、角色卡和完整字段字典；
+- Canonical：SOUL、Skill、`core-check`、完整技能表、模组总览、角色卡和完整字段字典；
 - Route：所有 active 场景、待裁定目的地和结构化请求的规则；
 - Volatile：完整只读 `context_state.json`、当前行动门/表单、相关事件、有界对话和玩家输入。
 
-持久数据分为 guide MD、当前世界快照和 `events.jsonl` 领域事件账本；`event_index.json` 只保存角色、场景和实体 ID 到账本字节位置的派生索引。模型裁定剧情，但不能直接修改状态；每个游戏行动固定经过 `submit/continue → resolution form → resolve → narrate`。
+持久数据分为 guide MD、当前世界快照和 `events.jsonl` 领域事件账本；`event_index.json` 只保存角色、场景和实体 ID 到账本字节位置的派生索引。模型裁定剧情，但不能直接修改状态；每个游戏行动固定经过 `submit/continue → resolution form → resolve（结构结果与最终叙事一起提交）→ 原样交付`。
 
 公开工具始终只有：
 
@@ -29,7 +29,7 @@
 
 `play.submit` 的 `checks/events/rules_needed` 与 `play.continue` 的 `checks` 都是非空才发送的可选字段；没有内容时必须省略，不能发送 `[]`。能力检定可预先声明可选 `stakes.fumble`，引擎会把冻结骰点映射到本次实际适用的 stake。
 
-裁定表单把 ability check 的适用 stake 预填为 `locked_action_outcomes`，模型不得重算或改写。同一场景内的持久位置变化使用 `whereabouts_change.status=repositioned`；最终叙事调用只接收 guide 的标准“场景描述（玩家可读）”段、玩家安全状态视图和已提交 narration packet。
+同一玩家消息最多成功执行一次新的 `submit/continue`；成功登记后对话游标立即提交，`resolve` 仍可在同一回合完成。裁定表单把 ability check 的技能、显式难度、依据、骰点和适用 stake 冻结，并预填 `locked_action_outcomes`。最终 `narration.blocks` 与 effects 在同一个事务提交，Hermes guard 随后阻断额外 CoC 工具，并把模型输出整体替换为事件账本中的唯一 `delivery_text`。
 
 详见 [上下文工程说明](docs/上下文工程说明.md)、[插件说明](plugins/context_engine/coc_frame/README.md) 和 [调用案例](examples/context-tool-calls.json)。
 

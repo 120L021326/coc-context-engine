@@ -67,11 +67,12 @@ def main() -> int:
     else:
         warn(False, "", "仓库旁未发现 coc_frame 插件；不影响骰子和模组导入功能")
     guard = root.parent / "plugins" / "coc_delivery_guard"
-    warn(
-        (guard / "plugin.yaml").is_file() and (guard / "__init__.py").is_file(),
-        "coc_delivery_guard 输出保护插件",
-        "未发现 coc_delivery_guard；游戏仍可运行，但遗漏的检定/裁定行不会自动补齐",
-    )
+    guard_manifest = guard / "plugin.yaml"
+    guard_ready = guard_manifest.is_file() and (guard / "__init__.py").is_file()
+    if guard_ready:
+        manifest_text = guard_manifest.read_text(encoding="utf-8-sig")
+        guard_ready = 'version: "2.0.0"' in manifest_text and "pre_tool_call" in manifest_text and "transform_llm_output" in manifest_text
+    check(guard_ready, "coc_delivery_guard 2.0.0 原子交付保护", "缺少 coc_delivery_guard 2.0.0 或 pre_tool_call/transform_llm_output hook", errors)
 
     dice_script = scripts / "dice.py"
     if dice_script.is_file():

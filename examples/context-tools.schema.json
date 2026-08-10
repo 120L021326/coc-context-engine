@@ -621,7 +621,7 @@
       }
     },
     {
-      "description": "active lifecycle 的唯一游戏入口。submit/continue 只登记玩家语义；可选字段无内容时必须省略，不能发送 []。决定需要检定后在同一次 submit 中提交。resolve 只能复制引擎专属表单并填写 answers。不得提交原始状态字段。",
+      "description": "active lifecycle 的唯一游戏入口。同一玩家消息只能成功 submit/continue 一次。可选字段无内容时必须省略，不能发送 []。检定的 difficulty 与 adjudication_basis 必须在首次提交时确定。resolve 复制专属表单，并原子提交 outcomes、effects 与最终 narration。",
       "name": "coc_context_play",
       "parameters": {
         "additionalProperties": false,
@@ -766,6 +766,11 @@
                           "type": "array",
                           "uniqueItems": true
                         },
+                        "adjudication_basis": {
+                          "description": "用一句话说明当前技能、工具与环境为何支持声明的 difficulty；不得引用模组预期路线或为了保留某件线索而调整难度。",
+                          "minLength": 1,
+                          "type": "string"
+                        },
                         "bonus": {
                           "minimum": 0,
                           "type": "integer"
@@ -775,6 +780,7 @@
                           "type": "string"
                         },
                         "difficulty": {
+                          "description": "本次检定实际要求的明确难度；不得省略并依赖默认值。",
                           "enum": [
                             "normal",
                             "hard",
@@ -847,6 +853,8 @@
                         "kind",
                         "ability",
                         "target",
+                        "difficulty",
+                        "adjudication_basis",
                         "dice",
                         "actors",
                         "trigger",
@@ -1177,6 +1185,11 @@
                           "type": "array",
                           "uniqueItems": true
                         },
+                        "adjudication_basis": {
+                          "description": "用一句话说明当前技能、工具与环境为何支持声明的 difficulty；不得引用模组预期路线或为了保留某件线索而调整难度。",
+                          "minLength": 1,
+                          "type": "string"
+                        },
                         "bonus": {
                           "minimum": 0,
                           "type": "integer"
@@ -1186,6 +1199,7 @@
                           "type": "string"
                         },
                         "difficulty": {
+                          "description": "本次检定实际要求的明确难度；不得省略并依赖默认值。",
                           "enum": [
                             "normal",
                             "hard",
@@ -1258,6 +1272,8 @@
                         "kind",
                         "ability",
                         "target",
+                        "difficulty",
+                        "adjudication_basis",
                         "dice",
                         "actors",
                         "trigger",
@@ -2399,11 +2415,109 @@
                       ]
                     },
                     "type": "array"
+                  },
+                  "narration": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "blocks": {
+                        "items": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "characters": {
+                              "items": {
+                                "description": "当前会话中的精确角色名。",
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "minItems": 1,
+                              "type": "array",
+                              "uniqueItems": true
+                            },
+                            "scope": {
+                              "oneOf": [
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "kind": {
+                                      "enum": [
+                                        "scene"
+                                      ],
+                                      "type": "string"
+                                    },
+                                    "scene_id": {
+                                      "minLength": 1,
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "kind",
+                                    "scene_id"
+                                  ],
+                                  "type": "object"
+                                },
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "destination_scene_id": {
+                                      "minLength": 1,
+                                      "type": "string"
+                                    },
+                                    "kind": {
+                                      "enum": [
+                                        "transit"
+                                      ],
+                                      "type": "string"
+                                    },
+                                    "origin_scene_id": {
+                                      "minLength": 1,
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "kind",
+                                    "origin_scene_id",
+                                    "destination_scene_id"
+                                  ],
+                                  "type": "object"
+                                }
+                              ]
+                            },
+                            "text": {
+                              "description": "本场景或旅途分组的最终玩家可见正文；必须忠实包含对应冻结 outcome，不得加入未提交事实。",
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "scope",
+                            "characters",
+                            "text"
+                          ],
+                          "type": "object"
+                        },
+                        "minItems": 1,
+                        "type": "array"
+                      },
+                      "closing_mode": {
+                        "description": "ask_actions 由引擎按当前可行动角色生成提问；none 不追加提问。",
+                        "enum": [
+                          "ask_actions",
+                          "none"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "blocks",
+                      "closing_mode"
+                    ],
+                    "type": "object"
                   }
                 },
                 "required": [
                   "action_outcomes",
-                  "effects"
+                  "effects",
+                  "narration"
                 ],
                 "type": "object"
               },
@@ -3492,11 +3606,109 @@
                   ]
                 },
                 "type": "array"
+              },
+              "narration": {
+                "additionalProperties": false,
+                "properties": {
+                  "blocks": {
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "characters": {
+                          "items": {
+                            "description": "当前会话中的精确角色名。",
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "minItems": 1,
+                          "type": "array",
+                          "uniqueItems": true
+                        },
+                        "scope": {
+                          "oneOf": [
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "kind": {
+                                  "enum": [
+                                    "scene"
+                                  ],
+                                  "type": "string"
+                                },
+                                "scene_id": {
+                                  "minLength": 1,
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "scene_id"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "destination_scene_id": {
+                                  "minLength": 1,
+                                  "type": "string"
+                                },
+                                "kind": {
+                                  "enum": [
+                                    "transit"
+                                  ],
+                                  "type": "string"
+                                },
+                                "origin_scene_id": {
+                                  "minLength": 1,
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "origin_scene_id",
+                                "destination_scene_id"
+                              ],
+                              "type": "object"
+                            }
+                          ]
+                        },
+                        "text": {
+                          "description": "本场景或旅途分组的最终玩家可见正文；必须忠实包含对应冻结 outcome，不得加入未提交事实。",
+                          "minLength": 1,
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "scope",
+                        "characters",
+                        "text"
+                      ],
+                      "type": "object"
+                    },
+                    "minItems": 1,
+                    "type": "array"
+                  },
+                  "closing_mode": {
+                    "description": "ask_actions 由引擎按当前可行动角色生成提问；none 不追加提问。",
+                    "enum": [
+                      "ask_actions",
+                      "none"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "blocks",
+                  "closing_mode"
+                ],
+                "type": "object"
               }
             },
             "required": [
               "action_outcomes",
-              "effects"
+              "effects",
+              "narration"
             ],
             "type": "object"
           },

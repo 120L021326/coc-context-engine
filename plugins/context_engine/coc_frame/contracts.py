@@ -60,9 +60,24 @@ def check() -> dict[str, Any]:
         "failure": {**TEXT, "description": "未达到声明难度时允许的普通失败边界；不得在掷骰后扩大代价。"},
         "fumble": {**TEXT, "description": "可选；仅当大失败确有不同且已预先确定的后果时填写。省略时大失败沿用 failure。"},
     }, ["success", "failure"])
-    ability = {**common, "kind": literal("ability"), "ability": TEXT, "target": {"type": "integer", "minimum": 0, "maximum": 100}, "difficulty": {"type": "string", "enum": ["normal", "hard", "extreme"]}, "bonus": {"type": "integer", "minimum": 0}, "penalty": {"type": "integer", "minimum": 0}, "stakes": stakes}
+    basis = {**TEXT, "description": "用一句话说明当前技能、工具与环境为何支持声明的 difficulty；不得引用模组预期路线或为了保留某件线索而调整难度。"}
+    ability = {**common, "kind": literal("ability"), "ability": TEXT, "target": {"type": "integer", "minimum": 0, "maximum": 100}, "difficulty": {"type": "string", "enum": ["normal", "hard", "extreme"], "description": "本次检定实际要求的明确难度；不得省略并依赖默认值。"}, "adjudication_basis": basis, "bonus": {"type": "integer", "minimum": 0}, "penalty": {"type": "integer", "minimum": 0}, "stakes": stakes}
     effect = {**common, "kind": literal("effect")}
-    return {"oneOf": [obj(ability, ["id", "kind", "ability", "target", "dice", "actors", "trigger", "purpose", "stakes"]), obj(effect, ["id", "kind", "dice", "actors", "trigger", "purpose"])]}
+    return {"oneOf": [obj(ability, ["id", "kind", "ability", "target", "difficulty", "adjudication_basis", "dice", "actors", "trigger", "purpose", "stakes"]), obj(effect, ["id", "kind", "dice", "actors", "trigger", "purpose"])]}
+
+
+def narration() -> dict[str, Any]:
+    scene_scope = obj({"kind": literal("scene"), "scene_id": TEXT}, ["kind", "scene_id"])
+    transit_scope = obj({"kind": literal("transit"), "origin_scene_id": TEXT, "destination_scene_id": TEXT}, ["kind", "origin_scene_id", "destination_scene_id"])
+    block = obj({
+        "scope": {"oneOf": [scene_scope, transit_scope]},
+        "characters": {"type": "array", "minItems": 1, "uniqueItems": True, "items": CHARACTER},
+        "text": {**TEXT, "description": "本场景或旅途分组的最终玩家可见正文；必须忠实包含对应冻结 outcome，不得加入未提交事实。"},
+    }, ["scope", "characters", "text"])
+    return obj({
+        "blocks": {"type": "array", "minItems": 1, "items": block},
+        "closing_mode": {"type": "string", "enum": ["ask_actions", "none"], "description": "ask_actions 由引擎按当前可行动角色生成提问；none 不追加提问。"},
+    }, ["blocks", "closing_mode"])
 
 
 def event() -> dict[str, Any]:
@@ -138,13 +153,13 @@ def get_tool_schemas() -> list[dict[str, Any]]:
         "actions": {"type": "array", "minItems": 1, "items": action(), "description": "只填写 waiting_for 中本次新声明角色的行动；工具模板中的 [] 是待填写占位符，填好前不得调用。"},
         "checks": {"type": "array", "minItems": 1, "items": check(), "description": OMIT_EMPTY + " 只能包含这些新 actions 对应的检定。"},
     }, ["operation", "gate_id", "actions"])
-    answers = obj({"action_outcomes": {"type": "object", "minProperties": 1, "additionalProperties": TEXT}, "effects": {"type": "array", "items": effect(), "description": "必填数组；没有状态变化时明确发送 []。这是空可选字段省略规则的唯一数组例外。"}}, ["action_outcomes", "effects"])
+    answers = obj({"action_outcomes": {"type": "object", "minProperties": 1, "additionalProperties": TEXT}, "effects": {"type": "array", "items": effect(), "description": "必填数组；没有状态变化时明确发送 []。这是空可选字段省略规则的唯一数组例外。"}, "narration": narration()}, ["action_outcomes", "effects", "narration"])
     resolve = obj({"operation": literal("resolve"), "form_id": TEXT, "state_version": {"type": "integer", "minimum": 0}, "form_hash": TEXT, "answers": answers}, ["operation", "form_id", "state_version", "form_hash", "answers"])
     play = root([submit, continue_call, resolve])
     session = root([obj({"operation": literal("save"), "label": {"type": "string"}, "close": {"type": "boolean"}}, ["operation"]), obj({"operation": literal("resume"), "save_id": TEXT}, ["operation", "save_id"]), obj({"operation": literal("discard"), "confirm": literal(True)}, ["operation", "confirm"])])
     return [
         {"name": "coc_context_catalog", "description": "仅列出无剧透模组、角色或存档。玩家选择已明确时不要调用。", "parameters": catalog},
         {"name": "coc_context_setup", "description": "仅处理 preparing lifecycle：选择模组/角色、建卡和开局。必须提供 operation。", "parameters": setup},
-        {"name": "coc_context_play", "description": "active lifecycle 的唯一游戏入口。submit/continue 只登记玩家语义；可选字段无内容时必须省略，不能发送 []。决定需要检定后在同一次 submit 中提交。resolve 只能复制引擎专属表单并填写 answers。不得提交原始状态字段。", "parameters": play},
+        {"name": "coc_context_play", "description": "active lifecycle 的唯一游戏入口。同一玩家消息只能成功 submit/continue 一次。可选字段无内容时必须省略，不能发送 []。检定的 difficulty 与 adjudication_basis 必须在首次提交时确定。resolve 复制专属表单，并原子提交 outcomes、effects 与最终 narration。", "parameters": play},
         {"name": "coc_context_session", "description": "只处理 save、resume、discard。resume 仅能从 idle lifecycle 执行。", "parameters": session},
     ]
