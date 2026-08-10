@@ -753,6 +753,7 @@
                       "additionalProperties": false,
                       "properties": {
                         "ability": {
+                          "description": "能直接回答 purpose 的唯一能力或属性名；不得因为数值更高而改用只负责观察、但不能解释专业含义的技能。",
                           "minLength": 1,
                           "type": "string"
                         },
@@ -767,7 +768,7 @@
                           "uniqueItems": true
                         },
                         "adjudication_basis": {
-                          "description": "用一句话说明当前技能、工具与环境为何支持声明的 difficulty；不得引用模组预期路线或为了保留某件线索而调整难度。",
+                          "description": "用一句话说明该能力领域为何能直接回答 purpose，以及工具与环境为何支持声明的 difficulty；不得用较高但不相关的技能代替适用技能，不得引用模组预期路线。",
                           "minLength": 1,
                           "type": "string"
                         },
@@ -806,7 +807,7 @@
                           "type": "integer"
                         },
                         "purpose": {
-                          "description": "只写一个明确的不确定问题，并且只使用一个技能领域；不得把多个独立线索或其他能力的判断合并进同一次检定。",
+                          "description": "只写一个真正不确定的问题，并且只使用一个技能领域。确定性拿取、无争议动作、明显感官事实和基本布局不建立检定；不得把多个线索或其他能力的判断合并进同一次检定。",
                           "minLength": 1,
                           "type": "string"
                         },
@@ -824,7 +825,7 @@
                               "type": "string"
                             },
                             "success": {
-                              "description": "达到声明难度时允许的结果边界；大成功、极限、困难和普通成功均不得超出此边界。",
+                              "description": "达到声明难度时允许的完整结果边界；大成功、极限、困难和普通成功均不得超出此边界。若成功是否造成永久破坏有意义，必须在掷骰前明确写入。",
                               "minLength": 1,
                               "type": "string"
                             }
@@ -836,6 +837,7 @@
                           "type": "object"
                         },
                         "target": {
+                          "description": "角色当前该项能力或属性的精确值。",
                           "maximum": 100,
                           "minimum": 0,
                           "type": "integer"
@@ -894,7 +896,7 @@
                           "type": "string"
                         },
                         "purpose": {
-                          "description": "只写一个明确的不确定问题，并且只使用一个技能领域；不得把多个独立线索或其他能力的判断合并进同一次检定。",
+                          "description": "只写一个真正不确定的问题，并且只使用一个技能领域。确定性拿取、无争议动作、明显感官事实和基本布局不建立检定；不得把多个线索或其他能力的判断合并进同一次检定。",
                           "minLength": 1,
                           "type": "string"
                         },
@@ -1172,6 +1174,7 @@
                       "additionalProperties": false,
                       "properties": {
                         "ability": {
+                          "description": "能直接回答 purpose 的唯一能力或属性名；不得因为数值更高而改用只负责观察、但不能解释专业含义的技能。",
                           "minLength": 1,
                           "type": "string"
                         },
@@ -1186,7 +1189,7 @@
                           "uniqueItems": true
                         },
                         "adjudication_basis": {
-                          "description": "用一句话说明当前技能、工具与环境为何支持声明的 difficulty；不得引用模组预期路线或为了保留某件线索而调整难度。",
+                          "description": "用一句话说明该能力领域为何能直接回答 purpose，以及工具与环境为何支持声明的 difficulty；不得用较高但不相关的技能代替适用技能，不得引用模组预期路线。",
                           "minLength": 1,
                           "type": "string"
                         },
@@ -1225,7 +1228,7 @@
                           "type": "integer"
                         },
                         "purpose": {
-                          "description": "只写一个明确的不确定问题，并且只使用一个技能领域；不得把多个独立线索或其他能力的判断合并进同一次检定。",
+                          "description": "只写一个真正不确定的问题，并且只使用一个技能领域。确定性拿取、无争议动作、明显感官事实和基本布局不建立检定；不得把多个线索或其他能力的判断合并进同一次检定。",
                           "minLength": 1,
                           "type": "string"
                         },
@@ -1243,7 +1246,7 @@
                               "type": "string"
                             },
                             "success": {
-                              "description": "达到声明难度时允许的结果边界；大成功、极限、困难和普通成功均不得超出此边界。",
+                              "description": "达到声明难度时允许的完整结果边界；大成功、极限、困难和普通成功均不得超出此边界。若成功是否造成永久破坏有意义，必须在掷骰前明确写入。",
                               "minLength": 1,
                               "type": "string"
                             }
@@ -1255,6 +1258,7 @@
                           "type": "object"
                         },
                         "target": {
+                          "description": "角色当前该项能力或属性的精确值。",
                           "maximum": 100,
                           "minimum": 0,
                           "type": "integer"
@@ -1313,7 +1317,7 @@
                           "type": "string"
                         },
                         "purpose": {
-                          "description": "只写一个明确的不确定问题，并且只使用一个技能领域；不得把多个独立线索或其他能力的判断合并进同一次检定。",
+                          "description": "只写一个真正不确定的问题，并且只使用一个技能领域。确定性拿取、无争议动作、明显感官事实和基本布局不建立检定；不得把多个线索或其他能力的判断合并进同一次检定。",
                           "minLength": 1,
                           "type": "string"
                         },
@@ -1610,12 +1614,73 @@
                               "then": {
                                 "required": [
                                   "statement",
-                                  "visibility"
+                                  "disclosure"
                                 ]
                               }
                             }
                           ],
                           "properties": {
+                            "disclosure": {
+                              "description": "精确玩家知情范围对象。",
+                              "oneOf": [
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "scope": {
+                                      "enum": [
+                                        "keeper_only"
+                                      ],
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "scope"
+                                  ],
+                                  "type": "object"
+                                },
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "scope": {
+                                      "enum": [
+                                        "all_characters"
+                                      ],
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "scope"
+                                  ],
+                                  "type": "object"
+                                },
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "character_ids": {
+                                      "items": {
+                                        "description": "当前会话中的精确角色名。",
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      "minItems": 1,
+                                      "type": "array",
+                                      "uniqueItems": true
+                                    },
+                                    "scope": {
+                                      "enum": [
+                                        "characters"
+                                      ],
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "scope",
+                                    "character_ids"
+                                  ],
+                                  "type": "object"
+                                }
+                              ]
+                            },
                             "fact_id": {
                               "description": "稳定客观事实 ID。",
                               "minLength": 1,
@@ -1669,14 +1734,6 @@
                                 "type": "object"
                               },
                               "type": "array"
-                            },
-                            "visibility": {
-                              "description": "keeper_only 或 shared。",
-                              "enum": [
-                                "keeper_only",
-                                "shared"
-                              ],
-                              "type": "string"
                             }
                           },
                           "required": [
@@ -2483,7 +2540,7 @@
                               ]
                             },
                             "text": {
-                              "description": "本场景或旅途分组的最终玩家可见正文；必须忠实包含对应冻结 outcome，不得加入未提交事实。",
+                              "description": "本场景或旅途分组的最终玩家可见正文；必须逐字包含冻结检定结果。只能增加不改变未来状态的瞬时感官修辞；任何永久损坏、取得、位置或世界变化必须先出现在 action_outcomes 与对应 effect 中。",
                               "minLength": 1,
                               "type": "string"
                             }
@@ -2801,12 +2858,73 @@
                           "then": {
                             "required": [
                               "statement",
-                              "visibility"
+                              "disclosure"
                             ]
                           }
                         }
                       ],
                       "properties": {
+                        "disclosure": {
+                          "description": "精确玩家知情范围对象。",
+                          "oneOf": [
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "scope": {
+                                  "enum": [
+                                    "keeper_only"
+                                  ],
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "scope"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "scope": {
+                                  "enum": [
+                                    "all_characters"
+                                  ],
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "scope"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "character_ids": {
+                                  "items": {
+                                    "description": "当前会话中的精确角色名。",
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "minItems": 1,
+                                  "type": "array",
+                                  "uniqueItems": true
+                                },
+                                "scope": {
+                                  "enum": [
+                                    "characters"
+                                  ],
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "scope",
+                                "character_ids"
+                              ],
+                              "type": "object"
+                            }
+                          ]
+                        },
                         "fact_id": {
                           "description": "稳定客观事实 ID。",
                           "minLength": 1,
@@ -2860,14 +2978,6 @@
                             "type": "object"
                           },
                           "type": "array"
-                        },
-                        "visibility": {
-                          "description": "keeper_only 或 shared。",
-                          "enum": [
-                            "keeper_only",
-                            "shared"
-                          ],
-                          "type": "string"
                         }
                       },
                       "required": [
@@ -3674,7 +3784,7 @@
                           ]
                         },
                         "text": {
-                          "description": "本场景或旅途分组的最终玩家可见正文；必须忠实包含对应冻结 outcome，不得加入未提交事实。",
+                          "description": "本场景或旅途分组的最终玩家可见正文；必须逐字包含冻结检定结果。只能增加不改变未来状态的瞬时感官修辞；任何永久损坏、取得、位置或世界变化必须先出现在 action_outcomes 与对应 effect 中。",
                           "minLength": 1,
                           "type": "string"
                         }

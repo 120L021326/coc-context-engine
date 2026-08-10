@@ -16,7 +16,7 @@
       "02-旧灯塔.md": {"status": "active", "phase": "exploration", "npc_ids": [], "summary": "小红抵达旧灯塔外的上锁入口。", "rule_bundle_ids": []}
     },
     "world_facts": {
-      "fact-tower-locked": {"statement": "旧灯塔入口通常上锁", "subject_refs": [{"type": "scene", "id": "02-旧灯塔.md"}], "visibility": "shared", "source_event_id": "event-000002"}
+      "fact-tower-locked": {"statement": "旧灯塔入口通常上锁", "subject_refs": [{"type": "scene", "id": "02-旧灯塔.md"}], "disclosure": {"scope": "characters", "character_ids": ["小红"]}, "source_event_id": "event-000002"}
     },
     "character_beliefs": {
       "小明": {"belief-ledger-page": {"statement": "港务登记簿缺少一页", "stance": "believes", "source_event_id": "event-000001"}},

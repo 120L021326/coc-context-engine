@@ -9,19 +9,21 @@ description: 使用已加载 guide、规则、角色能力、v5 世界快照和�
 
 ## 首次提交时完成裁定
 
-- 明显环境、基本布局和无争议动作不检定。
-- 一个检定只回答一个 `purpose`，只使用一个技能领域。首次 submit 同时冻结技能值、明确难度、依据和 success/failure；guide 确有独立大失败后果时才写 `fumble`。
-- `adjudication_basis` 只说明技能、工具和环境为什么支持该难度。不得考虑模组预期路线、某件钥匙是否失去意义或 Keeper 希望出现的结果。
+- 确定性拿取、无争议动作、明显环境、感官事实和基本布局不检定；不得为了制造紧张感而掷骰。
+- 一个检定只回答一个 `purpose`，只使用能直接回答该问题的能力领域。不要因为某技能数值更高，就用“仔细观察”替代专业辨认、知识、力量或其他真正适用能力；没有适用能力时只交付有限的确定信息。
+- 首次 submit 同时冻结技能值、明确难度、依据和完整 success/failure；成功是否造成永久损坏有意义时必须预先写清。guide 确有独立大失败后果时才写 `fumble`。
+- `adjudication_basis` 只说明能力领域、工具和环境为什么支持该难度。不得考虑模组预期路线、某件钥匙是否失去意义或 Keeper 希望出现的结果。
 - hidden 检定不显示机械行。失败不得永久吞掉核心线索，也不得顺带揭示另一个技能领域的信息。
 - `keeper_ruling` 只记录真正改变行动可能性的非骰裁定；普通行动、没有掷骰和重复检定结果都不用 ruling。
 
 ## 原子结算与叙事
 
-- resolve 阶段不再重选技能、难度、依据或 stakes，不重掷。逐字保留 `locked_action_outcomes`。
+- resolve 阶段不再重选技能、难度、依据或 stakes，不重掷。逐字保留每条 `locked_check_results.text`，但检定结果不得覆盖同一声明中的确定性结果；例如拿取后辨认失败仍然是“已经拿取，但未能辨认”。
 - outcomes 只回答已声明行动；effects 只写需要跨回合保留、且由本次行动直接造成的变化。先填表单的必填效果槽，不枚举所有效果类型。客观事实、角色认知、物品、位置各用表单指定的唯一效果类型。
 - guide 中的地点标题、容器、物件和局部位置是事实的空间锚点。调查一个锚点不能把另一个锚点的细节挪到当前物件上；只有场景事实明确说明两者存在可见或因果联系时才能一并叙述。
 - 重要实体若在 guide 中带有稳定 ID，状态效果必须原样使用该 ID；`label` 只是玩家可见名称，不能拿显示文字、标签内容或 Keeper 描述临时猜作 `item_id`。
-- 最终剧情正文必须在同一次 resolve 的 `narration.blocks` 提交。每个行动 PC 恰好出现在一个 block；scope 必须匹配 effects 生效后的实际 scene 或 transit；冻结 outcome 必须逐字出现在相应文本中。
+- 客观事实使用 `disclosure` 精确记录知情范围：无人知情用 `keeper_only`，全体 PC 知情用 `all_characters`，只有部分 PC 知情用 `characters + character_ids`。分头行动不得把局部感知标成全体知情。
+- 最终剧情正文必须在同一次 resolve 的 `narration.blocks` 提交。每个行动 PC 恰好出现在一个 block；scope 必须匹配 effects 生效后的实际 scene 或 transit；冻结检定文本必须逐字出现。正文可补充声音、触感等瞬时修辞，但不得新增 outcome/effect 未记录的永久损坏、取得、位置或世界变化。
 - `closing_mode=ask_actions` 由引擎按当前可行动角色追加提问。resolve 成功后，Keeper 不再生成第二版剧情。
 
 ## 移动与多角色

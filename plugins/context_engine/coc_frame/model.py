@@ -45,6 +45,24 @@ def _records(value: Any) -> dict[str, dict[str, Any]]:
     }
 
 
+def _fact_disclosure(value: Any, characters: list[str], legacy_visibility: Any = None) -> dict[str, Any]:
+    """Normalize exact fact disclosure while accepting one legacy v5 field."""
+    if value is None:
+        value = {"scope": "all_characters" if legacy_visibility == "shared" else "keeper_only"}
+    if not isinstance(value, dict):
+        raise ValueError("world fact disclosure must be an object")
+    scope = str(value.get("scope", ""))
+    if scope in {"keeper_only", "all_characters"}:
+        if set(value) != {"scope"}: raise ValueError(f"{scope} disclosure only accepts scope")
+        return {"scope": scope}
+    if scope == "characters":
+        if set(value) != {"scope", "character_ids"}: raise ValueError("characters disclosure requires exactly scope and character_ids")
+        ids = unique(value.get("character_ids"))
+        if not ids or not set(ids).issubset(characters): raise ValueError("characters disclosure contains no valid current characters")
+        return {"scope": "characters", "character_ids": ids}
+    raise ValueError("world fact disclosure.scope must be keeper_only, all_characters, or characters")
+
+
 @dataclass
 class SetupState:
     module_id: str = ""
@@ -165,7 +183,18 @@ class WorldState:
                 "rule_bundle_ids": unique(row.get("rule_bundle_ids", [])),
             }
 
-        self.world_facts = _records(self.world_facts)
+        raw_facts = _records(self.world_facts)
+        self.world_facts = {}
+        for fact_id, row in raw_facts.items():
+            unknown = set(row).difference({"statement", "subject_refs", "disclosure", "visibility", "source_event_id"})
+            if unknown: raise ValueError(f"world_facts.{fact_id} has unknown fields: {', '.join(sorted(unknown))}")
+            if "disclosure" in row and "visibility" in row: raise ValueError(f"world_facts.{fact_id} cannot contain both disclosure and legacy visibility")
+            self.world_facts[fact_id] = {
+                "statement": str(row.get("statement", "")).strip(),
+                "subject_refs": deepcopy(row.get("subject_refs") or []),
+                "disclosure": _fact_disclosure(row.get("disclosure"), self.characters, row.get("visibility")),
+                "source_event_id": str(row.get("source_event_id", "")).strip(),
+            }
         raw_beliefs = self.character_beliefs if isinstance(self.character_beliefs, dict) else {}
         self.character_beliefs = {name: _records(raw_beliefs.get(name)) for name in self.characters}
         self.entity_relationships = _records(self.entity_relationships)
@@ -191,10 +220,10 @@ class WorldState:
         gates = _records(self.pending_action_gates)
         gate_fields = {"status", "clock_scope", "required_characters", "actions_by_character", "checks_by_id", "events", "scene_ids", "rule_bundle_ids", "resolution_form"}
         action_fields = {"character", "kind", "intent", "spoken", "travel"}
-        # field_help is accepted only so an unfinished v3 form can load and be
-        # deterministically rebuilt as v4 without rerolling. New forms use the
-        # compact effect_policy instead.
-        form_fields = {"form_id", "form_contract_version", "state_version", "form_hash", "required_outcomes_for", "required_whereabouts_for", "allowed_characters", "allowed_scene_ids", "allowed_effect_kinds", "allowed_reference_ids", "creatable_reference_types", "applicable_stake_by_check", "locked_action_outcomes", "required_effect_slots", "answer_template", "field_help", "effect_policy", "instruction"}
+        # Legacy fields are accepted only so unfinished forms can load and be
+        # deterministically rebuilt without rerolling. New v5 forms use
+        # locked_check_results plus compact outcome/effect policies.
+        form_fields = {"form_id", "form_contract_version", "state_version", "form_hash", "required_outcomes_for", "required_whereabouts_for", "allowed_characters", "allowed_scene_ids", "allowed_effect_kinds", "allowed_reference_ids", "creatable_reference_types", "applicable_stake_by_check", "locked_action_outcomes", "locked_check_results", "required_effect_slots", "answer_template", "field_help", "effect_policy", "outcome_policy", "instruction"}
         for gate_id, gate in gates.items():
             unknown = set(gate).difference(gate_fields)
             if unknown: raise ValueError(f"pending_action_gates.{gate_id} has unknown fields: {', '.join(sorted(unknown))}")

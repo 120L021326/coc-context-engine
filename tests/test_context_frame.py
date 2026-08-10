@@ -79,8 +79,13 @@ class Fixture(unittest.TestCase):
     def resolution_answers(self, ready, outcomes, effects=None):
         args = deepcopy_json(ready["next_call"]["arguments"])
         form = ready["next_call"]["resolution_form"]
-        locked = form.get("locked_action_outcomes", {})
-        final_outcomes = {**outcomes, **locked}; final_effects = effects or []
+        final_outcomes = {**outcomes}
+        for character, rows in form.get("locked_check_results", {}).items():
+            locked = "；".join(row["text"] for row in rows)
+            current = str(final_outcomes.get(character, "")).strip()
+            if any(row["text"] not in current for row in rows):
+                final_outcomes[character] = f"{current}；{locked}" if current else locked
+        final_effects = effects or []
         state = self.store.load_active(); gate = state.world.pending_action_gates[ready["gate_id"]]
         groups = {}
         for character in form["required_outcomes_for"]:
@@ -245,12 +250,28 @@ class ContextV5Tests(Fixture):
         with patch("coc_frame.state_store.random.randint", return_value=69):
             ready = self.submit([{"character": "ming", "kind": "act", "intent": "尝试撬开门锁"}], checks=[check])
         form = ready["next_call"]["resolution_form"]
-        self.assertEqual(form["form_contract_version"], 4); self.assertEqual(form["locked_action_outcomes"], {"ming": "ming 打开门锁"})
+        self.assertEqual(form["form_contract_version"], 5); self.assertEqual(form["locked_check_results"], {"ming": [{"check_id": "lock", "text": "ming 打开门锁"}]})
         self.assertEqual(ready["next_call"]["arguments"]["answers"]["action_outcomes"]["ming"], "ming 打开门锁")
         before = self.store.load_state().to_dict(); bad = deepcopy_json(ready["next_call"]["arguments"]); bad["answers"]["action_outcomes"]["ming"] = "门锁没有打开"
         rejected = self.call("coc_context_play", bad); self.assertFalse(rejected["ok"]); self.assertIn("locked", rejected["error"]); self.assertEqual(self.store.load_state().to_dict(), before)
         resolved = self.call("coc_context_play", ready["next_call"]["arguments"]); self.assertTrue(resolved["ok"], resolved)
         self.assertEqual(resolved["result"]["narration_packet"]["action_outcomes"]["ming"], "ming 打开门锁")
+
+    def test_composite_action_outcome_keeps_deterministic_part_and_locked_check_result(self):
+        self.start(); check = {"id": "identify", "kind": "ability", "ability": "机械维修", "target": 40, "dice": "1d100", "actors": ["ming"], "trigger": "declared", "purpose": "辨认钥匙用途", "stakes": {"success": "ming 辨认出钥匙属于旧式门锁", "failure": "ming 无法判断钥匙对应何种锁具"}}
+        with patch("coc_frame.state_store.random.randint", return_value=80):
+            ready = self.submit([{"character": "ming", "kind": "act", "intent": "拿起钥匙并辨认用途"}], checks=[check])
+        complete = "ming 拿起钥匙；ming 无法判断钥匙对应何种锁具"
+        resolved = self.resolve(ready, {"ming": complete})
+        self.assertEqual(resolved["narration_packet"]["action_outcomes"]["ming"], complete)
+        before = self.store.load_state().to_dict()
+        self.assertIn("ming 拿起钥匙", resolved["delivery_text"])
+
+    def test_visible_check_line_localizes_declared_difficulty(self):
+        self.start(); check = {"id": "hard", "kind": "ability", "ability": "侦查", "target": 60, "difficulty": "hard", "adjudication_basis": "细微痕迹需要困难难度侦查", "dice": "1d100", "actors": ["ming"], "trigger": "declared", "purpose": "寻找细微痕迹", "stakes": {"success": "ming 发现痕迹", "failure": "ming 未发现痕迹"}}
+        ready = self.submit([{"character": "ming", "kind": "act", "intent": "检查墙面"}], checks=[check]); resolved = self.resolve(ready, {"ming": "完成检查"})
+        line = resolved["narration_packet"]["required_display_lines"][0]
+        self.assertIn("难度 困难", line); self.assertNotIn("难度 hard", line)
 
     def test_fumble_stake_is_optional_and_unknown_stake_fields_are_rejected(self):
         schema = self.schemas()["coc_context_play"]
@@ -266,7 +287,7 @@ class ContextV5Tests(Fixture):
             ready = self.submit([{"character": "ming", "kind": "act", "intent": "撬锁"}], checks=[check])
         applicable = ready["next_call"]["resolution_form"]["applicable_stake_by_check"]["lock"]
         self.assertEqual(applicable, {"result_level": "fumble", "passed_declared_difficulty": False, "source": "fumble", "text": "工具卡死"})
-        self.assertEqual(ready["next_call"]["resolution_form"]["locked_action_outcomes"], {"ming": "工具卡死"})
+        self.assertEqual(ready["next_call"]["resolution_form"]["locked_check_results"], {"ming": [{"check_id": "lock", "text": "工具卡死"}]})
         resolved = self.resolve(ready, {"ming": "工具卡死在锁芯中"})
         self.assertEqual(resolved["narration_packet"]["applicable_stake_by_check"]["lock"], applicable)
         self.assertIn("大失败", resolved["narration_packet"]["required_display_lines"][0])
@@ -363,15 +384,32 @@ class ContextV5Tests(Fixture):
     def test_world_fact_and_character_belief_are_separate(self):
         self.start(("ming", "hong")); ready = self.submit([{"character": "ming", "kind": "act", "intent": "检查证词"}])
         effects = [
-            {"kind": "world_fact_change", "operation": "upsert", "fact_id": "fact-1", "statement": "登记簿缺页", "visibility": "keeper_only", "subject_refs": []},
+            {"kind": "world_fact_change", "operation": "upsert", "fact_id": "fact-1", "statement": "登记簿缺页", "disclosure": {"scope": "characters", "character_ids": ["ming"]}, "subject_refs": []},
             {"kind": "character_belief_change", "operation": "upsert", "character": "ming", "belief_id": "belief-1", "statement": "管理员撕走了缺页", "stance": "suspects"},
         ]
         self.resolve(ready, {"ming": "发现缺页并形成怀疑"}, effects); world = self.store.load_active().world
-        self.assertIn("fact-1", world.world_facts); self.assertIn("belief-1", world.character_beliefs["ming"]); self.assertEqual(world.character_beliefs["hong"], {})
+        self.assertEqual(world.world_facts["fact-1"]["disclosure"], {"scope": "characters", "character_ids": ["ming"]})
+        self.assertIn("belief-1", world.character_beliefs["ming"]); self.assertEqual(world.character_beliefs["hong"], {})
+
+    def test_world_fact_disclosure_is_exact_and_rejects_out_of_form_character(self):
+        self.start(("ming", "hong")); ready = self.submit([{"character": "ming", "kind": "act", "intent": "观察门锁"}]); before = self.store.load_state().to_dict()
+        bad = {"kind": "world_fact_change", "operation": "upsert", "fact_id": "door-open", "statement": "门已打开", "disclosure": {"scope": "characters", "character_ids": ["hong"]}}
+        rejected = self.call("coc_context_play", self.resolution_answers(ready, {"ming": "ming 看见门打开"}, [bad]))
+        self.assertFalse(rejected["ok"]); self.assertEqual(self.store.load_state().to_dict(), before)
+        good = {**bad, "disclosure": {"scope": "characters", "character_ids": ["ming"]}}
+        self.assertTrue(self.call("coc_context_play", self.resolution_answers(ready, {"ming": "ming 看见门打开"}, [good]))["ok"])
+
+    def test_legacy_world_fact_visibility_normalizes_without_changing_schema_version(self):
+        state = self.active_state(scenes={"ming": "a.md", "hong": "b.md"})
+        state.world.world_facts = {"legacy": {"statement": "旧事实", "subject_refs": [], "visibility": "shared", "source_event_id": "old"}}
+        self.store.save(state); loaded = self.store.load_active()
+        self.assertEqual(loaded.schema_version, 5)
+        self.assertEqual(loaded.world.world_facts["legacy"]["disclosure"], {"scope": "all_characters"})
+        self.assertNotIn("visibility", loaded.world.world_facts["legacy"])
 
     def test_resolution_rejects_unknown_structural_reference_atomically(self):
         self.start(); ready = self.submit([{"character": "ming", "kind": "act", "intent": "调查"}]); before = self.store.load_state().to_dict()
-        effect = {"kind": "world_fact_change", "operation": "upsert", "fact_id": "fact-1", "statement": "发现痕迹", "visibility": "shared", "subject_refs": [{"type": "item", "id": "never-created"}]}
+        effect = {"kind": "world_fact_change", "operation": "upsert", "fact_id": "fact-1", "statement": "发现痕迹", "disclosure": {"scope": "all_characters"}, "subject_refs": [{"type": "item", "id": "never-created"}]}
         args = self.resolution_answers(ready, {"ming": "发现痕迹"}, [effect])
         result = self.call("coc_context_play", args); self.assertFalse(result["ok"]); self.assertEqual(self.store.load_state().to_dict(), before)
 
@@ -401,20 +439,21 @@ class ContextV5Tests(Fixture):
         with patch("coc_frame.state_store.random.randint", return_value=31):
             ready = self.submit([{"character": "ming", "kind": "act", "intent": "检查墙面"}], checks=[check])
         state = self.store.load_active(); gate_id, gate = next(iter(state.world.pending_action_gates.items())); old_form = deepcopy_json(gate["resolution_form"])
-        old_form["form_contract_version"] = 2; old_form.pop("locked_action_outcomes"); old_form["answer_template"].pop("narration", None); old_form["answer_template"]["action_outcomes"]["ming"] = "<填写该角色本次行动的确定结果>"; old_form["form_hash"] = self.store._form_digest(old_form)
+        old_form["form_contract_version"] = 2; old_form.pop("locked_check_results"); old_form.pop("outcome_policy"); old_form["answer_template"].pop("narration", None); old_form["answer_template"]["action_outcomes"]["ming"] = "<填写该角色本次行动的确定结果>"; old_form["form_hash"] = self.store._form_digest(old_form)
         gate["resolution_form"] = old_form; self.store.save(state); before = self.store.load_state().to_dict()
-        upgraded = self.store.pending_next_call(gate_id); self.assertEqual(upgraded["resolution_form"]["form_contract_version"], 4); self.assertEqual(upgraded["resolution_form"]["locked_action_outcomes"], {"ming": "发现刻痕"})
+        upgraded = self.store.pending_next_call(gate_id); self.assertEqual(upgraded["resolution_form"]["form_contract_version"], 5); self.assertEqual(upgraded["resolution_form"]["locked_check_results"], {"ming": [{"check_id": "spot", "text": "发现刻痕"}]})
         self.assertEqual(self.store.load_state().to_dict(), before); self.assertEqual(upgraded["resolution_form"]["state_version"], before["state_version"])
         self.assertEqual(self.store.load_active().world.pending_action_gates[gate_id]["checks_by_id"]["spot"]["total"], 31)
 
-    def test_v3_verbose_form_is_compacted_without_reroll_or_snapshot_mutation(self):
+    def test_v4_form_is_upgraded_without_reroll_or_snapshot_mutation(self):
         self.start(); ready = self.submit([{"character": "ming", "kind": "act", "intent": "检查抽屉"}])
         state = self.store.load_active(); gate_id, gate = next(iter(state.world.pending_action_gates.items()))
-        old_form = deepcopy_json(gate["resolution_form"]); old_form["form_contract_version"] = 3
-        old_form.pop("effect_policy"); old_form["field_help"] = {"world_fact_change": {"statement": "旧版重复字段说明"}}
+        old_form = deepcopy_json(gate["resolution_form"]); old_form["form_contract_version"] = 4
+        old_form["locked_action_outcomes"] = {}; old_form.pop("locked_check_results"); old_form.pop("outcome_policy")
+        old_form["field_help"] = {"world_fact_change": {"statement": "旧版重复字段说明"}}
         old_form["form_hash"] = self.store._form_digest(old_form); gate["resolution_form"] = old_form; self.store.save(state)
         before = self.store.load_state().to_dict(); upgraded = self.store.pending_next_call(gate_id)["resolution_form"]
-        self.assertEqual(upgraded["form_contract_version"], 4); self.assertNotIn("field_help", upgraded); self.assertIn("effect_policy", upgraded)
+        self.assertEqual(upgraded["form_contract_version"], 5); self.assertNotIn("field_help", upgraded); self.assertNotIn("locked_action_outcomes", upgraded); self.assertIn("outcome_policy", upgraded)
         self.assertEqual(self.store.load_state().to_dict(), before)
 
     def test_v4_active_state_is_backed_up_and_migrated(self):
@@ -425,7 +464,7 @@ class ContextV5Tests(Fixture):
         gate = state.world.pending_action_gates["beat-1"]; self.assertEqual(gate["checks_by_id"]["old-roll"]["total"], 31); self.assertIsNotNone(gate["resolution_form"]); self.assertEqual(state.world.global_clock["countdowns"]["legacy"]["remaining_ticks"], 2)
 
     def test_event_tail_replays_after_snapshot_write_interruption(self):
-        self.start(); ready = self.submit([{"character": "ming", "kind": "act", "intent": "调查"}]); self.resolve(ready, {"ming": "发现事实"}, [{"kind": "world_fact_change", "operation": "upsert", "fact_id": "fact-1", "statement": "事实", "visibility": "shared", "subject_refs": []}])
+        self.start(); ready = self.submit([{"character": "ming", "kind": "act", "intent": "调查"}]); self.resolve(ready, {"ming": "发现事实"}, [{"kind": "world_fact_change", "operation": "upsert", "fact_id": "fact-1", "statement": "事实", "disclosure": {"scope": "all_characters"}, "subject_refs": []}])
         state = self.store.load_active(); state.event_cursor = 0; state.world.world_facts = {}; self.store.save(state)
         recovered = self.store.load_active(); self.assertIn("fact-1", recovered.world.world_facts); self.assertEqual(recovered.event_cursor, 1)
 
@@ -480,9 +519,10 @@ class ContextV5Tests(Fixture):
     def test_resolution_form_is_compact_and_does_not_repeat_effect_dictionary(self):
         self.start(); ready = self.submit([{"character": "ming", "kind": "act", "intent": "调查抽屉"}])
         form = ready["next_call"]["resolution_form"]
-        self.assertEqual(form["form_contract_version"], 4)
+        self.assertEqual(form["form_contract_version"], 5)
         self.assertNotIn("field_help", form)
         self.assertEqual(set(form["effect_policy"]), {"required", "optional", "do_not_compare"})
+        self.assertEqual(set(form["outcome_policy"]), {"locked_checks", "deterministic_parts", "narration_boundary"})
         self.assertLess(len(json.dumps(form, ensure_ascii=False)), 6000)
 
     def test_example_guide_keeps_spatial_anchors_and_stable_item_id(self):
@@ -509,13 +549,14 @@ class ContextV5Tests(Fixture):
         self.assertEqual(contract["minimal_call"]["arguments"]["operation"], "submit")
         self.assertEqual(contract["optional_nonempty_fields"], ["checks", "events", "rules_needed"])
         self.assertIn("one submit", contract["instruction"]); self.assertIn("never send checks/events/rules_needed as []", contract["instruction"])
-        self.assertIn("one skill domain", contract["instruction"]); self.assertEqual(len(contract["decision_card"]), 5)
+        self.assertIn("Never add a check merely for tension", contract["instruction"]); self.assertIn("no prose preface", contract["instruction"]); self.assertEqual(len(contract["decision_card"]), 4)
 
     def test_check_and_ruling_contracts_are_narrow_and_nonduplicative(self):
         play = self.schemas()["coc_context_play"]
         submit = next(row for row in play["oneOf"] if row["properties"]["operation"].get("enum") == ["submit"])
         ability = submit["properties"]["checks"]["items"]["oneOf"][0]
-        self.assertIn("一个明确的不确定问题", ability["properties"]["purpose"]["description"]); self.assertIn("一个技能领域", ability["properties"]["purpose"]["description"])
+        self.assertIn("真正不确定", ability["properties"]["purpose"]["description"]); self.assertIn("明显感官事实", ability["properties"]["purpose"]["description"])
+        self.assertIn("不得因为数值更高", ability["properties"]["ability"]["description"])
         resolve = next(row for row in play["oneOf"] if row["properties"]["operation"].get("enum") == ["resolve"])
         ruling = next(row for row in resolve["properties"]["answers"]["properties"]["effects"]["items"]["oneOf"] if row["properties"]["kind"]["enum"] == ["keeper_ruling"])
         self.assertIn("普通确定性行动", ruling["description"]); self.assertIn("重复检定结果", ruling["description"])

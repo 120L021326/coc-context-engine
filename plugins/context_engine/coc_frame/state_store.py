@@ -356,12 +356,12 @@ class StateStore:
         facts = raw.get("facts") or {}
         for text in facts.get("known_clues", []):
             ident = _stable_id("legacy-fact", str(text))
-            world_facts[ident] = {"statement": str(text), "subject_refs": [], "visibility": "shared", "source_event_id": "migration-v4"}
+            world_facts[ident] = {"statement": str(text), "subject_refs": [], "disclosure": {"scope": "all_characters"}, "source_event_id": "migration-v4"}
             for name in characters:
                 beliefs[name][ident] = {"statement": str(text), "stance": "believes", "source_event_id": "migration-v4"}
         for text in facts.get("unrevealed", []):
             ident = _stable_id("legacy-fact", str(text))
-            world_facts[ident] = {"statement": str(text), "subject_refs": [], "visibility": "keeper_only", "source_event_id": "migration-v4"}
+            world_facts[ident] = {"statement": str(text), "subject_refs": [], "disclosure": {"scope": "keeper_only"}, "source_event_id": "migration-v4"}
         for name, rows in (raw.get("knowledge") or {}).items():
             if name not in beliefs: continue
             for text in rows or []:
@@ -671,7 +671,7 @@ class StateStore:
             if action["kind"] == "travel": allowed_scenes.add(action["travel"]["to"])
         next_version = state.state_version + 1 if form_state_version is None else form_state_version
         base = {
-            "form_id": f"form-{gate_id.removeprefix('gate-')}", "form_contract_version": 4, "state_version": next_version,
+            "form_id": f"form-{gate_id.removeprefix('gate-')}", "form_contract_version": 5, "state_version": next_version,
             "required_outcomes_for": sorted(actions),
             "required_whereabouts_for": sorted(name for name, action in actions.items() if action["kind"] == "travel"),
             "allowed_characters": sorted(set(actions) | {name for check in gate["checks_by_id"].values() for name in check.get("actors", [])}),
@@ -687,19 +687,19 @@ class StateStore:
             "creatable_reference_types": ["npc", "item", "fact", "thread"],
             "applicable_stake_by_check": self._applicable_stake_by_check(gate),
         }
-        locked_outcomes: dict[str, str] = {}
+        locked_check_results: dict[str, list[dict[str, str]]] = {}
         for character in sorted(actions):
-            parts = []
+            rows = []
             for check_id, check in sorted(gate["checks_by_id"].items()):
                 if check.get("kind") != "ability" or character not in check.get("actors", []):
                     continue
                 applicable = base["applicable_stake_by_check"].get(check_id) or {}
                 text = str(applicable.get("text", "")).strip()
                 if text:
-                    parts.append(text)
-            if parts:
-                locked_outcomes[character] = "；".join(parts)
-        base["locked_action_outcomes"] = locked_outcomes
+                    rows.append({"check_id": str(check_id), "text": text})
+            if rows:
+                locked_check_results[character] = rows
+        base["locked_check_results"] = locked_check_results
         required_effect_slots = []
         for character in base["required_whereabouts_for"]:
             destination = actions[character]["travel"]["to"]
@@ -711,7 +711,7 @@ class StateStore:
                 variants.append({"meaning": "计时旅行尚未达到 required_ticks", "template": {"kind": "whereabouts_change", "character": character, "status": "traveling", "destination_scene_id": destination, "position_note": "<填写途中的精确位置>"}})
             required_effect_slots.append({"slot_id": f"whereabouts:{character}", "kind": "whereabouts_change", "character": character, "choose_exactly_one": variants})
         base["answer_template"] = {
-            "action_outcomes": {name: locked_outcomes.get(name, "<填写该角色本次行动的确定结果>") for name in sorted(actions)},
+            "action_outcomes": {name: "；".join(row["text"] for row in locked_check_results[name]) if name in locked_check_results else "<填写该角色本次行动的确定结果>" for name in sorted(actions)},
             "effects": [],
             "narration": {"blocks": [], "closing_mode": "ask_actions"},
         }
@@ -741,7 +741,12 @@ class StateStore:
             "optional": "只有声明行动直接造成、且跨回合仍需保留的状态变化才增加额外 effect。",
             "do_not_compare": "不要枚举或比较全部 effect 类型；每种状态只用其唯一对应 effect。",
         }
-        base["instruction"] = "复制 next_call.arguments 并一次 resolve。逐字保留 locked_action_outcomes；填写全部必填效果槽。可选 effect 只记录当前行动直接造成的持久变化，不枚举替代类型。沿用 guide 中的精确空间锚点与稳定实体 ID，不得把一个位置的细节移到另一个物件或位置。填写最终 narration blocks：每个行动角色恰好出现一次，scope 匹配 effects 生效后的实际去向，冻结 outcome 逐字出现在对应 text。不得重新计算检定、难度或 stakes。"
+        base["outcome_policy"] = {
+            "locked_checks": "locked_check_results 中每条 text 必须逐字出现在对应角色的 action_outcome 和 narration block。",
+            "deterministic_parts": "角色同一行动中的确定性结果另行写入 action_outcome；冻结检定结果不得覆盖拿取、交付等已成立部分。",
+            "narration_boundary": "正文只能增加不改变未来状态的瞬时感官修辞；永久损坏、取得、位置和世界变化必须同时存在于 outcome 与 effect。",
+        }
+        base["instruction"] = "复制 next_call.arguments 并一次 resolve。保留 locked_check_results 的每条冻结文本，同时补全同一行动中的确定性结果。填写全部必填效果槽；可选 effect 只记录当前行动直接造成的持久变化，不枚举替代类型。沿用 guide 的精确空间锚点、稳定实体 ID 与知情范围。正文不得在 stakes 之外增加永久损坏或其他未来状态。每个行动角色恰好出现一次，scope 匹配 effects 生效后的实际去向。不得重新计算检定、难度或 stakes。"
         base["form_hash"] = self._form_digest(base)
         return base
 
@@ -750,7 +755,7 @@ class StateStore:
         form = gate.get("resolution_form")
         if not form:
             return None
-        if int(form.get("form_contract_version", 1)) >= 4:
+        if int(form.get("form_contract_version", 1)) >= 5:
             return form
         return self._form(state, gate_id, gate, form_state_version=state.state_version)
 
@@ -792,8 +797,11 @@ class StateStore:
         outcomes = answers.get("action_outcomes")
         if not isinstance(outcomes, dict) or set(outcomes) != set(form["required_outcomes_for"]): raise ValueError("action_outcomes must cover exactly required_outcomes_for")
         if any(not str(value).strip() for value in outcomes.values()): raise ValueError("every action outcome must be non-empty")
-        for character, locked in form.get("locked_action_outcomes", {}).items():
-            if outcomes.get(character) != locked: raise ValueError(f"action_outcomes.{character} is locked by the frozen check; copy it exactly from next_call.arguments")
+        for character, rows in form.get("locked_check_results", {}).items():
+            outcome = str(outcomes.get(character, ""))
+            for row in rows:
+                locked = str(row.get("text", ""))
+                if locked and locked not in outcome: raise ValueError(f"action_outcomes.{character} must contain every locked check result verbatim")
         effects = answers.get("effects", [])
         if not isinstance(effects, list): raise ValueError("answers.effects must be an array")
         narration = answers.get("narration")
@@ -825,6 +833,12 @@ class StateStore:
                 for reference in effect.get(key) or []: validate_reference(reference)
             for key in ("from_ref", "to_ref"):
                 if key in effect: validate_reference(effect[key])
+            if effect["kind"] == "world_fact_change" and effect.get("operation", "upsert") == "upsert":
+                disclosure = effect.get("disclosure")
+                if not isinstance(disclosure, dict): raise ValueError("world_fact_change.disclosure must be an object")
+                if disclosure.get("scope") == "characters":
+                    ids = disclosure.get("character_ids")
+                    if not isinstance(ids, list) or not ids or not set(ids).issubset(allowed_characters): raise ValueError("world fact character disclosure is outside this form")
             if effect["kind"] == "whereabouts_change":
                 if effect.get("status") == "repositioned": reposition_effects.append(str(character))
                 else: travel_effects.append(str(character))
@@ -838,7 +852,7 @@ class StateStore:
     def _validate_narration(world: WorldState, form: dict[str, Any], outcomes: dict[str, str], narration: dict[str, Any]) -> None:
         seen: list[str] = []
         allowed_scenes = set(form["allowed_scene_ids"])
-        locked = form.get("locked_action_outcomes", {})
+        locked = form.get("locked_check_results", {})
         for block in narration["blocks"]:
             if not isinstance(block, dict) or set(block) != {"scope", "characters", "text"}: raise ValueError("each narration block requires exactly scope, characters, and text")
             characters, text = block.get("characters"), str(block.get("text", "")).strip()
@@ -858,7 +872,8 @@ class StateStore:
                 where = world.character_whereabouts[character]
                 expected = ({"kind": "scene", "scene_id": where["scene_id"]} if where["status"] == "at_scene" else {"kind": "transit", "origin_scene_id": where["origin_scene_id"], "destination_scene_id": where["destination_scene_id"]})
                 if scope != expected: raise ValueError(f"narration scope does not match post-resolution whereabouts for {character}")
-                if character in locked and locked[character] not in text: raise ValueError(f"narration text for {character} must contain its locked action outcome verbatim")
+                for row in locked.get(character, []):
+                    if str(row.get("text", "")) not in text: raise ValueError(f"narration text for {character} must contain every locked check result verbatim")
                 seen.append(character)
         if sorted(seen) != sorted(outcomes) or len(seen) != len(set(seen)): raise ValueError("every action character must appear in exactly one narration block")
 
@@ -929,8 +944,16 @@ class StateStore:
                     world.character_whereabouts[character] = {"status": "traveling", "origin_scene_id": origin, "destination_scene_id": target, "progress_ticks": progress, "required_ticks": required, "position_note": str(effect.get("position_note", "")).strip()}
                 else: raise ValueError("whereabouts_change.status must be arrived, blocked, traveling, or repositioned")
             elif kind == "world_fact_change":
-                record = {"statement": str(effect.get("statement", "")), "subject_refs": deepcopy(effect.get("subject_refs") or []), "visibility": effect.get("visibility", "keeper_only"), "source_event_id": effect.get("source_event_id", "pending")}
-                if effect.get("operation", "upsert") == "upsert" and (not record["statement"] or record["visibility"] not in {"keeper_only", "shared"}): raise ValueError("world_fact_change requires statement and valid visibility")
+                disclosure = deepcopy(effect.get("disclosure"))
+                if disclosure is None:  # replay of immutable pre-5.1.2 ledger events
+                    disclosure = {"scope": "all_characters" if effect.get("visibility") == "shared" else "keeper_only"}
+                record = {"statement": str(effect.get("statement", "")), "subject_refs": deepcopy(effect.get("subject_refs") or []), "disclosure": disclosure, "source_event_id": effect.get("source_event_id", "pending")}
+                scope = disclosure.get("scope") if isinstance(disclosure, dict) else None
+                valid_disclosure = scope in {"keeper_only", "all_characters"} and set(disclosure) == {"scope"}
+                if scope == "characters":
+                    ids = disclosure.get("character_ids")
+                    valid_disclosure = set(disclosure) == {"scope", "character_ids"} and isinstance(ids, list) and bool(ids) and set(ids).issubset(world.characters)
+                if effect.get("operation", "upsert") == "upsert" and (not record["statement"] or not valid_disclosure): raise ValueError("world_fact_change requires statement and valid disclosure")
                 self._upsert_or_remove(world.world_facts, effect, "fact_id", record)
             elif kind == "character_belief_change":
                 character = effect["character"]; record = {"statement": str(effect.get("statement", "")), "stance": effect.get("stance"), "source_event_id": effect.get("source_event_id", "pending")}
@@ -1022,9 +1045,10 @@ class StateStore:
         rulings = [effect for effect in effects if effect["kind"] == "keeper_ruling"]
         required_lines = []
         level_labels = {"critical": "大成功", "extreme": "极限成功", "hard": "困难成功", "success": "成功", "fail": "失败", "fumble": "大失败"}
+        difficulty_labels = {"normal": "普通", "hard": "困难", "extreme": "极难"}
         for ident, row in visible_checks.items():
             actors = "、".join(row.get("actors", [])); ability = row.get("ability", row.get("purpose", "效果骰")); target = f" {row['target']}" if "target" in row else ""
-            difficulty = f"｜难度 {row['difficulty']}" if row.get("kind") == "ability" else ""
+            difficulty = f"｜难度 {difficulty_labels.get(row['difficulty'], row['difficulty'])}" if row.get("kind") == "ability" else ""
             basis = f"（{row['adjudication_basis']}）" if row.get("adjudication_basis") else ""
             level = str(row.get("level", "结果")); required_lines.append(f"【检定】{actors}｜{ability}{target}{difficulty}{basis}｜{row['expression']}={row['total']}｜{level_labels.get(level, level)}" )
         for row in rulings: required_lines.append(f"【裁定】{row['character']}｜{row['basis']}｜{row['result']}")

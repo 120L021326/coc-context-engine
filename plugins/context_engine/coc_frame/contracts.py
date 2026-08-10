@@ -42,6 +42,15 @@ def scope() -> dict[str, Any]:
     return {"oneOf": [obj({"type": literal("global")}, ["type"]), obj({"type": literal("characters"), "ids": {"type": "array", "minItems": 1, "uniqueItems": True, "items": CHARACTER}}, ["type", "ids"]), obj({"type": literal("scenes"), "ids": {"type": "array", "minItems": 1, "uniqueItems": True, "items": TEXT}}, ["type", "ids"])]}
 
 
+def disclosure() -> dict[str, Any]:
+    """Exact player-knowledge boundary for an objective world fact."""
+    return {"oneOf": [
+        obj({"scope": literal("keeper_only")}, ["scope"]),
+        obj({"scope": literal("all_characters")}, ["scope"]),
+        obj({"scope": literal("characters"), "character_ids": {"type": "array", "minItems": 1, "uniqueItems": True, "items": CHARACTER}}, ["scope", "character_ids"]),
+    ]}
+
+
 def action() -> dict[str, Any]:
     spoken = {"type": "string", "description": "仅填写玩家实际说出的 PC 台词；没有则省略。"}
     intent = {**TEXT, "description": "按玩家原始声明的粒度记录意图，不得用 guide 隐藏内容扩写。"}
@@ -53,15 +62,16 @@ def action() -> dict[str, Any]:
 
 
 def check() -> dict[str, Any]:
-    purpose = {**TEXT, "description": "只写一个明确的不确定问题，并且只使用一个技能领域；不得把多个独立线索或其他能力的判断合并进同一次检定。"}
+    purpose = {**TEXT, "description": "只写一个真正不确定的问题，并且只使用一个技能领域。确定性拿取、无争议动作、明显感官事实和基本布局不建立检定；不得把多个线索或其他能力的判断合并进同一次检定。"}
     common = {"id": TEXT, "dice": {"type": "string", "pattern": "^[0-9]*[dD][0-9]+([+-][0-9]+)?$"}, "actors": {"type": "array", "minItems": 1, "uniqueItems": True, "items": CHARACTER}, "trigger": {"type": "string", "enum": ["declared", "automatic"]}, "purpose": purpose, "hidden": {"type": "boolean"}}
     stakes = obj({
-        "success": {**TEXT, "description": "达到声明难度时允许的结果边界；大成功、极限、困难和普通成功均不得超出此边界。"},
+        "success": {**TEXT, "description": "达到声明难度时允许的完整结果边界；大成功、极限、困难和普通成功均不得超出此边界。若成功是否造成永久破坏有意义，必须在掷骰前明确写入。"},
         "failure": {**TEXT, "description": "未达到声明难度时允许的普通失败边界；不得在掷骰后扩大代价。"},
         "fumble": {**TEXT, "description": "可选；仅当大失败确有不同且已预先确定的后果时填写。省略时大失败沿用 failure。"},
     }, ["success", "failure"])
-    basis = {**TEXT, "description": "用一句话说明当前技能、工具与环境为何支持声明的 difficulty；不得引用模组预期路线或为了保留某件线索而调整难度。"}
-    ability = {**common, "kind": literal("ability"), "ability": TEXT, "target": {"type": "integer", "minimum": 0, "maximum": 100}, "difficulty": {"type": "string", "enum": ["normal", "hard", "extreme"], "description": "本次检定实际要求的明确难度；不得省略并依赖默认值。"}, "adjudication_basis": basis, "bonus": {"type": "integer", "minimum": 0}, "penalty": {"type": "integer", "minimum": 0}, "stakes": stakes}
+    basis = {**TEXT, "description": "用一句话说明该能力领域为何能直接回答 purpose，以及工具与环境为何支持声明的 difficulty；不得用较高但不相关的技能代替适用技能，不得引用模组预期路线。"}
+    ability_name = {**TEXT, "description": "能直接回答 purpose 的唯一能力或属性名；不得因为数值更高而改用只负责观察、但不能解释专业含义的技能。"}
+    ability = {**common, "kind": literal("ability"), "ability": ability_name, "target": {"type": "integer", "minimum": 0, "maximum": 100, "description": "角色当前该项能力或属性的精确值。"}, "difficulty": {"type": "string", "enum": ["normal", "hard", "extreme"], "description": "本次检定实际要求的明确难度；不得省略并依赖默认值。"}, "adjudication_basis": basis, "bonus": {"type": "integer", "minimum": 0}, "penalty": {"type": "integer", "minimum": 0}, "stakes": stakes}
     effect = {**common, "kind": literal("effect")}
     return {"oneOf": [obj(ability, ["id", "kind", "ability", "target", "difficulty", "adjudication_basis", "dice", "actors", "trigger", "purpose", "stakes"]), obj(effect, ["id", "kind", "dice", "actors", "trigger", "purpose"])]}
 
@@ -72,7 +82,7 @@ def narration() -> dict[str, Any]:
     block = obj({
         "scope": {"oneOf": [scene_scope, transit_scope]},
         "characters": {"type": "array", "minItems": 1, "uniqueItems": True, "items": CHARACTER},
-        "text": {**TEXT, "description": "本场景或旅途分组的最终玩家可见正文；必须忠实包含对应冻结 outcome，不得加入未提交事实。"},
+        "text": {**TEXT, "description": "本场景或旅途分组的最终玩家可见正文；必须逐字包含冻结检定结果。只能增加不改变未来状态的瞬时感官修辞；任何永久损坏、取得、位置或世界变化必须先出现在 action_outcomes 与对应 effect 中。"},
     }, ["scope", "characters", "text"])
     return obj({
         "blocks": {"type": "array", "minItems": 1, "items": block},
@@ -93,7 +103,7 @@ def effect() -> dict[str, Any]:
         obj({"kind": literal("whereabouts_change"), "character": CHARACTER, "status": literal("blocked"), "position_note": TEXT, "basis": TEXT}, ["kind", "character", "status", "position_note", "basis"]),
         obj({"kind": literal("whereabouts_change"), "character": CHARACTER, "status": literal("traveling"), "destination_scene_id": TEXT, "position_note": TEXT}, ["kind", "character", "status", "destination_scene_id", "position_note"]),
         obj({"kind": literal("whereabouts_change"), "character": CHARACTER, "status": literal("repositioned"), "scene_id": TEXT, "position_note": TEXT}, ["kind", "character", "status", "scene_id", "position_note"]),
-        obj({"kind": literal("world_fact_change"), "operation": operation, "fact_id": TEXT, "statement": TEXT, "subject_refs": {"type": "array", "items": reference()}, "visibility": {"type": "string", "enum": ["keeper_only", "shared"]}}, ["kind", "operation", "fact_id"], allOf=[{"if": {"properties": {"operation": {"const": "upsert"}}}, "then": {"required": ["statement", "visibility"]}}]),
+        obj({"kind": literal("world_fact_change"), "operation": operation, "fact_id": TEXT, "statement": TEXT, "subject_refs": {"type": "array", "items": reference()}, "disclosure": disclosure()}, ["kind", "operation", "fact_id"], allOf=[{"if": {"properties": {"operation": {"const": "upsert"}}}, "then": {"required": ["statement", "disclosure"]}}]),
         obj({"kind": literal("character_belief_change"), "operation": operation, "character": CHARACTER, "belief_id": TEXT, "statement": TEXT, "stance": {"type": "string", "enum": ["believes", "suspects", "rejects"]}}, ["kind", "operation", "character", "belief_id"], allOf=[{"if": {"properties": {"operation": {"const": "upsert"}}}, "then": {"required": ["statement", "stance"]}}]),
         obj({"kind": literal("relationship_change"), "operation": operation, "relationship_id": TEXT, "from_ref": reference(), "to_ref": reference(), "relationship_kind": TEXT, "description": TEXT}, ["kind", "operation", "relationship_id"], allOf=[{"if": {"properties": {"operation": {"const": "upsert"}}}, "then": {"required": ["from_ref", "to_ref", "relationship_kind", "description"]}}]),
         obj({"kind": literal("story_thread_change"), "operation": operation, "thread_id": TEXT, "summary": TEXT, "related_refs": {"type": "array", "items": reference()}}, ["kind", "operation", "thread_id"], allOf=[{"if": {"properties": {"operation": {"const": "upsert"}}}, "then": {"required": ["summary"]}}]),

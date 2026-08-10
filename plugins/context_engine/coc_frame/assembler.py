@@ -154,7 +154,7 @@ class FrameAssembler:
                 "characters": deepcopy(world.characters),
                 "character_whereabouts": deepcopy(world.character_whereabouts),
                 "scene_records": {scene_id: {key: deepcopy(value) for key, value in record.items() if key in {"status", "phase"}} for scene_id, record in world.scene_records.items()},
-                "world_facts": {ident: deepcopy(record) for ident, record in world.world_facts.items() if record.get("visibility") == "shared"},
+                "world_facts": {ident: deepcopy(record) for ident, record in world.world_facts.items() if (record.get("disclosure") or {}).get("scope") != "keeper_only"},
                 "character_beliefs": deepcopy(world.character_beliefs),
                 "item_placements": deepcopy(world.item_placements),
                 "character_mechanics": deepcopy(world.character_mechanics),
