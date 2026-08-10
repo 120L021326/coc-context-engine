@@ -10,7 +10,7 @@
 
 ## v5 上下文工程
 
-`coc_frame 5.1.0` 每轮按 canonical → route → volatile 重建上下文：
+`coc_frame 5.1.1` 每轮按 canonical → route → volatile 重建上下文：
 
 - Canonical：SOUL、Skill、`core-check`、完整技能表、模组总览、角色卡和完整字段字典；
 - Route：所有 active 场景、待裁定目的地和结构化请求的规则；
@@ -29,7 +29,7 @@
 
 `play.submit` 的 `checks/events/rules_needed` 与 `play.continue` 的 `checks` 都是非空才发送的可选字段；没有内容时必须省略，不能发送 `[]`。能力检定可预先声明可选 `stakes.fumble`，引擎会把冻结骰点映射到本次实际适用的 stake。
 
-同一玩家消息最多成功执行一次新的 `submit/continue`；成功登记后对话游标立即提交，`resolve` 仍可在同一回合完成。裁定表单把 ability check 的技能、显式难度、依据、骰点和适用 stake 冻结，并预填 `locked_action_outcomes`。最终 `narration.blocks` 与 effects 在同一个事务提交，Hermes guard 随后阻断额外 CoC 工具，并把模型输出整体替换为事件账本中的唯一 `delivery_text`。
+同一玩家消息最多成功执行一次新的 `submit/continue`；成功登记后对话游标立即提交，`resolve` 仍可在同一回合完成。裁定表单把 ability check 的技能、显式难度、依据、骰点和适用 stake 冻结，并预填 `locked_action_outcomes`。v4 表单只内联本轮必填槽和紧凑效果策略，不再重复整套效果字典。最终 `narration.blocks` 与 effects 在同一个事务提交；无交付插件时模型逐字复制唯一 `delivery_text`，Hermes guard 生效时则强制替换成同一文本。
 
 详见 [上下文工程说明](docs/上下文工程说明.md)、[插件说明](plugins/context_engine/coc_frame/README.md) 和 [调用案例](examples/context-tool-calls.json)。
 

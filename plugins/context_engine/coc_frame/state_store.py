@@ -16,7 +16,7 @@ from typing import Any
 
 from .model import ContextState, SetupState, WorldState, phase, unique
 from .routing import REQUESTABLE_RULES, select_rule_bundles
-from .state_contract import EFFECT_CONTRACTS, EFFECT_KINDS
+from .state_contract import EFFECT_KINDS
 
 
 class PlayerTurnAlreadyStructuredError(ValueError):
@@ -671,7 +671,7 @@ class StateStore:
             if action["kind"] == "travel": allowed_scenes.add(action["travel"]["to"])
         next_version = state.state_version + 1 if form_state_version is None else form_state_version
         base = {
-            "form_id": f"form-{gate_id.removeprefix('gate-')}", "form_contract_version": 3, "state_version": next_version,
+            "form_id": f"form-{gate_id.removeprefix('gate-')}", "form_contract_version": 4, "state_version": next_version,
             "required_outcomes_for": sorted(actions),
             "required_whereabouts_for": sorted(name for name, action in actions.items() if action["kind"] == "travel"),
             "allowed_characters": sorted(set(actions) | {name for check in gate["checks_by_id"].values() for name in check.get("actors", [])}),
@@ -736,8 +736,12 @@ class StateStore:
             group["text"] = "\n".join(base["answer_template"]["action_outcomes"][name] for name in group["characters"])
             base["answer_template"]["narration"]["blocks"].append(group)
         base["required_effect_slots"] = required_effect_slots
-        base["field_help"] = {kind: deepcopy(EFFECT_CONTRACTS[kind]) for kind in base["allowed_effect_kinds"]}
-        base["instruction"] = "复制 next_call.arguments。locked_action_outcomes 必须逐字保留；替换其余 outcome 占位内容并填写最终 narration blocks。每个行动角色恰好出现一次，block scope 必须匹配 effects 生效后的实际去向，且冻结 outcome 必须逐字出现在对应 text。只使用允许的 effects；不得重新计算检定、难度或 stakes。"
+        base["effect_policy"] = {
+            "required": "required_effect_slots 中每个槽必须且只能复制一个分支模板。",
+            "optional": "只有声明行动直接造成、且跨回合仍需保留的状态变化才增加额外 effect。",
+            "do_not_compare": "不要枚举或比较全部 effect 类型；每种状态只用其唯一对应 effect。",
+        }
+        base["instruction"] = "复制 next_call.arguments 并一次 resolve。逐字保留 locked_action_outcomes；填写全部必填效果槽。可选 effect 只记录当前行动直接造成的持久变化，不枚举替代类型。沿用 guide 中的精确空间锚点与稳定实体 ID，不得把一个位置的细节移到另一个物件或位置。填写最终 narration blocks：每个行动角色恰好出现一次，scope 匹配 effects 生效后的实际去向，冻结 outcome 逐字出现在对应 text。不得重新计算检定、难度或 stakes。"
         base["form_hash"] = self._form_digest(base)
         return base
 
@@ -746,7 +750,7 @@ class StateStore:
         form = gate.get("resolution_form")
         if not form:
             return None
-        if int(form.get("form_contract_version", 1)) >= 3:
+        if int(form.get("form_contract_version", 1)) >= 4:
             return form
         return self._form(state, gate_id, gate, form_state_version=state.state_version)
 

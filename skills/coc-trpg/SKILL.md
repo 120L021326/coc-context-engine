@@ -1,9 +1,9 @@
 ---
 name: coc-trpg
-description: 通过 coc_frame Context Engine v5.1 的四个严格工具运行 CoC 7e 游戏，包括目录、准备/建卡、行动门、原子裁定叙事和存档恢复。
+description: 通过 coc_frame Context Engine v5.1.1 的四个严格工具运行 CoC 7e 游戏，包括目录、准备/建卡、行动门、原子裁定叙事和存档恢复。
 ---
 
-# CoC Context Runtime v5.1
+# CoC Context Runtime v5.1.1
 
 `<coc-context-frame>` 已完整加载本轮权威资料、只读状态、字段字典和唯一 TURN CONTRACT。不要重读 Skill、搜索 guide/规则/状态、重建调用历史或使用磁盘 fallback。四工具缺失时停止并要求重启 Hermes。
 
@@ -22,8 +22,8 @@ Lifecycle 只有 `idle | preparing | active`。`waiting_for | ready_to_resolve` 
 2. 若结果存在一个有意义的不确定问题，当场选择一个技能领域，并在同一次 submit 冻结 `ability`、`target`、`difficulty`、`adjudication_basis`、`purpose` 与 stakes。不得按模组预期路线调难度。
 3. `events` 只用于真实且有结构化影响范围的同步事件；`rules_needed` 只在确需额外规则包时使用。未使用的可选字段完全省略，禁止发送空数组。
 4. 工具返回 `waiting_for` 时，只向缺少声明的角色提问并结束本轮；后续真实玩家消息才能 `continue`。
-5. 工具返回 resolve 表单时，原样复制 ID、版本、hash 与冻结 outcome，填入允许的 effects 和最终 `narration.blocks`，同一回合调用一次 `resolve`。
-6. `resolved` 后不再调用工具或创作剧情。输出交付占位符；Hermes 将其替换为引擎已提交的 `delivery_text`。
+5. 工具返回 resolve 表单时，原样复制 ID、版本、hash 与冻结 outcome；先填全部 `required_effect_slots`，只为本次行动直接造成的持久变化增加可选 effect。不要枚举或比较所有 effect 类型。沿用 guide 给出的精确空间锚点与稳定实体 ID，填入最终 `narration.blocks`，同一回合只调用一次 `resolve`。
+6. `resolved` 后不再调用工具或创作剧情。把返回的 `delivery_text` 逐字作为完整回答输出；交付插件会独立强制同一文本，即使插件未加载也不得输出占位符。
 
 最小 submit：
 

@@ -245,7 +245,7 @@ class ContextV5Tests(Fixture):
         with patch("coc_frame.state_store.random.randint", return_value=69):
             ready = self.submit([{"character": "ming", "kind": "act", "intent": "尝试撬开门锁"}], checks=[check])
         form = ready["next_call"]["resolution_form"]
-        self.assertEqual(form["form_contract_version"], 3); self.assertEqual(form["locked_action_outcomes"], {"ming": "ming 打开门锁"})
+        self.assertEqual(form["form_contract_version"], 4); self.assertEqual(form["locked_action_outcomes"], {"ming": "ming 打开门锁"})
         self.assertEqual(ready["next_call"]["arguments"]["answers"]["action_outcomes"]["ming"], "ming 打开门锁")
         before = self.store.load_state().to_dict(); bad = deepcopy_json(ready["next_call"]["arguments"]); bad["answers"]["action_outcomes"]["ming"] = "门锁没有打开"
         rejected = self.call("coc_context_play", bad); self.assertFalse(rejected["ok"]); self.assertIn("locked", rejected["error"]); self.assertEqual(self.store.load_state().to_dict(), before)
@@ -396,16 +396,26 @@ class ContextV5Tests(Fixture):
         resumed_ready = {"gate_id": gate_id, "next_call": resumed_call}; resumed_call["arguments"] = self.resolution_answers(resumed_ready, {"ming": "恢复后完成检查"})
         result = self.call("coc_context_play", resumed_call["arguments"]); self.assertTrue(result["ok"], result)
 
-    def test_v501_pending_form_is_rebuilt_without_reroll_or_state_mutation(self):
+    def test_older_pending_form_is_rebuilt_without_reroll_or_state_mutation(self):
         self.start(); check = {"id": "spot", "kind": "ability", "ability": "侦查", "target": 60, "dice": "1d100", "actors": ["ming"], "trigger": "declared", "purpose": "寻找一处刻痕", "stakes": {"success": "发现刻痕", "failure": "没有发现刻痕"}}
         with patch("coc_frame.state_store.random.randint", return_value=31):
             ready = self.submit([{"character": "ming", "kind": "act", "intent": "检查墙面"}], checks=[check])
         state = self.store.load_active(); gate_id, gate = next(iter(state.world.pending_action_gates.items())); old_form = deepcopy_json(gate["resolution_form"])
         old_form["form_contract_version"] = 2; old_form.pop("locked_action_outcomes"); old_form["answer_template"].pop("narration", None); old_form["answer_template"]["action_outcomes"]["ming"] = "<填写该角色本次行动的确定结果>"; old_form["form_hash"] = self.store._form_digest(old_form)
         gate["resolution_form"] = old_form; self.store.save(state); before = self.store.load_state().to_dict()
-        upgraded = self.store.pending_next_call(gate_id); self.assertEqual(upgraded["resolution_form"]["form_contract_version"], 3); self.assertEqual(upgraded["resolution_form"]["locked_action_outcomes"], {"ming": "发现刻痕"})
+        upgraded = self.store.pending_next_call(gate_id); self.assertEqual(upgraded["resolution_form"]["form_contract_version"], 4); self.assertEqual(upgraded["resolution_form"]["locked_action_outcomes"], {"ming": "发现刻痕"})
         self.assertEqual(self.store.load_state().to_dict(), before); self.assertEqual(upgraded["resolution_form"]["state_version"], before["state_version"])
         self.assertEqual(self.store.load_active().world.pending_action_gates[gate_id]["checks_by_id"]["spot"]["total"], 31)
+
+    def test_v3_verbose_form_is_compacted_without_reroll_or_snapshot_mutation(self):
+        self.start(); ready = self.submit([{"character": "ming", "kind": "act", "intent": "检查抽屉"}])
+        state = self.store.load_active(); gate_id, gate = next(iter(state.world.pending_action_gates.items()))
+        old_form = deepcopy_json(gate["resolution_form"]); old_form["form_contract_version"] = 3
+        old_form.pop("effect_policy"); old_form["field_help"] = {"world_fact_change": {"statement": "旧版重复字段说明"}}
+        old_form["form_hash"] = self.store._form_digest(old_form); gate["resolution_form"] = old_form; self.store.save(state)
+        before = self.store.load_state().to_dict(); upgraded = self.store.pending_next_call(gate_id)["resolution_form"]
+        self.assertEqual(upgraded["form_contract_version"], 4); self.assertNotIn("field_help", upgraded); self.assertIn("effect_policy", upgraded)
+        self.assertEqual(self.store.load_state().to_dict(), before)
 
     def test_v4_active_state_is_backed_up_and_migrated(self):
         path = self.coc / "saves/context_state.json"; path.parent.mkdir(parents=True, exist_ok=True)
@@ -462,10 +472,23 @@ class ContextV5Tests(Fixture):
         self.start(); ready = self.submit([{"character": "ming", "kind": "act", "intent": "调查墙面"}]); resolved = self.resolve(ready, {"ming": "ming 发现已提交刻痕"})
         incoming = "ming 调查墙面"; tool = {"role": "tool", "name": "coc_context_play", "content": json.dumps({"ok": True, "result": resolved}, ensure_ascii=False)}; messages = [{"role": "user", "content": incoming}, tool]
         assembled = self.engine.select_context(messages, conversation_messages=messages); text = "\n".join(str(row.get("content", "")) for row in assembled)
-        self.assertIn("<<COC_DELIVERY_READY>>", text); self.assertIn("ming 发现已提交刻痕", text)
+        self.assertNotIn("<<COC_DELIVERY_READY>>", text); self.assertIn("Copy delivery_text verbatim", text); self.assertIn("ming 发现已提交刻痕", text)
         for forbidden in ("VISIBLE_a.md", "SECRET_a.md", "HIDDEN_a.md", "OVERVIEW_SECRET", "V5 STATE FIELD DICTIONARY", "COMPLETE CURRENT STATE"):
             self.assertNotIn(forbidden, text)
         self.assertEqual(len(assembled), 1)
+
+    def test_resolution_form_is_compact_and_does_not_repeat_effect_dictionary(self):
+        self.start(); ready = self.submit([{"character": "ming", "kind": "act", "intent": "调查抽屉"}])
+        form = ready["next_call"]["resolution_form"]
+        self.assertEqual(form["form_contract_version"], 4)
+        self.assertNotIn("field_help", form)
+        self.assertEqual(set(form["effect_policy"]), {"required", "optional", "do_not_compare"})
+        self.assertLess(len(json.dumps(form, ensure_ascii=False)), 6000)
+
+    def test_example_guide_keeps_spatial_anchors_and_stable_item_id(self):
+        guide = (REPO_ROOT / "examples/雾港来信/01-码头办公室.md").read_text(encoding="utf-8")
+        self.assertIn("### 办公桌抽屉", guide); self.assertIn("[item_id: blue-wax-key]", guide)
+        self.assertIn("### 办公桌底部", guide); self.assertIn("标签贴在桌底，不在钥匙", guide)
 
     def test_committed_delivery_does_not_read_a_scene_without_player_prose(self):
         self.active_state(scenes={"ming": "bad.md"}); (self.guide / "bad.md").write_text("# bad\n\n## 守秘人隐藏信息\nSECRET_ONLY", encoding="utf-8")

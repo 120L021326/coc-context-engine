@@ -18,7 +18,9 @@ description: 使用已加载 guide、规则、角色能力、v5 世界快照和�
 ## 原子结算与叙事
 
 - resolve 阶段不再重选技能、难度、依据或 stakes，不重掷。逐字保留 `locked_action_outcomes`。
-- outcomes 只回答已声明行动；effects 只写需要进入当前状态的变化。客观事实、角色认知、物品、位置各用表单指定的唯一效果类型。
+- outcomes 只回答已声明行动；effects 只写需要跨回合保留、且由本次行动直接造成的变化。先填表单的必填效果槽，不枚举所有效果类型。客观事实、角色认知、物品、位置各用表单指定的唯一效果类型。
+- guide 中的地点标题、容器、物件和局部位置是事实的空间锚点。调查一个锚点不能把另一个锚点的细节挪到当前物件上；只有场景事实明确说明两者存在可见或因果联系时才能一并叙述。
+- 重要实体若在 guide 中带有稳定 ID，状态效果必须原样使用该 ID；`label` 只是玩家可见名称，不能拿显示文字、标签内容或 Keeper 描述临时猜作 `item_id`。
 - 最终剧情正文必须在同一次 resolve 的 `narration.blocks` 提交。每个行动 PC 恰好出现在一个 block；scope 必须匹配 effects 生效后的实际 scene 或 transit；冻结 outcome 必须逐字出现在相应文本中。
 - `closing_mode=ask_actions` 由引擎按当前可行动角色追加提问。resolve 成功后，Keeper 不再生成第二版剧情。
 
