@@ -3,5 +3,21 @@
   "id": "雾港来信",
   "title": "雾港来信",
   "player_summary": "一封匿名来信把调查员引向停用多年的旧灯塔与连续三夜的海上怪声。",
-  "entry_scene": "01-码头办公室.md"
+  "entry_scene": "01-码头办公室.md",
+  "opening_hooks": [
+    {
+      "id": "anonymous-letter",
+      "label": "匿名来信",
+      "premise": "调查员根据一封匿名来信的指引，在夜间来到雾港的码头办公室。",
+      "fit": "适合任何愿意追查怪事或失踪线索的调查员。",
+      "default": true
+    },
+    {
+      "id": "harbor-business",
+      "label": "港务调查",
+      "premise": "调查员因一件普通港务委托来到码头办公室，却发现现场无人值守。",
+      "fit": "适合记者、警员、私家侦探或港务相关背景。",
+      "default": false
+    }
+  ]
 }

@@ -1,6 +1,6 @@
 name: coc-delivery-guard
-version: "2.0.0"
-description: Blocks post-resolution CoC calls and atomically replaces model output with committed delivery_text.
+version: "3.0.0"
+description: Enforces compiler-turn ownership, blocks post-resolution calls, and atomically delivers the completed narration buffer.
 hooks:
   - pre_tool_call
   - post_tool_call

@@ -3,9 +3,10 @@ set -euo pipefail
 
 dry_run=0
 hermes_home="${HERMES_HOME:-$HOME/.hermes}"
+profile_home=""
 
 usage() {
-  printf 'Usage: %s [--hermes-home PATH] [--dry-run]\n' "$0"
+  printf 'Usage: %s [--hermes-home PATH] [--profile-home PATH] [--dry-run]\n' "$0"
 }
 
 while (($#)); do
@@ -18,6 +19,11 @@ while (($#)); do
     --dry-run)
       dry_run=1
       shift
+      ;;
+    --profile-home)
+      [[ $# -ge 2 ]] || { usage; exit 2; }
+      profile_home="$2"
+      shift 2
       ;;
     -h|--help)
       usage
@@ -60,10 +66,23 @@ install_plugin() {
     printf 'Backed up existing plugin to %s\n' "$target.backup-$timestamp"
   fi
   cp -R "$source" "$target"
+  find "$target" -type d -name '__pycache__' -prune -exec rm -rf -- {} +
 }
 
 install_plugin "$repository_root/plugins/context_engine/coc_frame" "$hermes_source/plugins/context_engine/coc_frame"
 install_plugin "$repository_root/plugins/coc_delivery_guard" "$hermes_source/plugins/coc_delivery_guard"
+
+if [[ -n "$profile_home" ]]; then
+  profile_home="$(cd "$(dirname "$profile_home")" 2>/dev/null && pwd)/$(basename "$profile_home")"
+  printf 'Install dedicated CoC SOUL %s/SOUL.md -> %s/SOUL.md\n' "$repository_root" "$profile_home"
+  if ((!dry_run)); then
+    mkdir -p "$profile_home"
+    if [[ -f "$profile_home/SOUL.md" ]]; then
+      cp "$profile_home/SOUL.md" "$profile_home/SOUL.md.backup-$timestamp"
+    fi
+    cp "$repository_root/SOUL.md" "$profile_home/SOUL.md"
+  fi
+fi
 
 runtime_directories=(
   coc/mod
@@ -83,4 +102,6 @@ printf '  hermes plugins enable coc-delivery-guard\n'
 printf 'Set Hermes cwd to: %s\n' "$repository_root"
 printf 'Or set COC_ROOT to: %s/coc\n' "$repository_root"
 printf 'Restart Hermes after changing the configuration. The installer never edits config.yaml.\n'
+[[ -n "$profile_home" ]] || printf 'Tip: pass --profile-home PATH to install the current CoC-only SOUL.md into that profile.\n'
+printf 'Run: python3 coc/scripts/doctor.py --root %s/coc\n' "$repository_root"
 ((dry_run)) && printf 'Dry run complete; no files were changed.\n'

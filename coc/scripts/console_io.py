@@ -1,4 +1,4 @@
-"""Portable console output for terminals with legacy character encodings."""
+"""Portable console output for terminals with restricted character encodings."""
 
 from __future__ import annotations
 

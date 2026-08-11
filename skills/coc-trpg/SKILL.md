@@ -1,58 +1,132 @@
 ---
 name: coc-trpg
-description: 通过 coc_frame Context Engine v5.2.0 的四个严格工具运行 CoC 7e 游戏，包括目录、准备与建卡、统一行动门、原子裁定叙事及存档恢复。
+description: 通过 coc_frame 6.0.0 编译器式上下文引擎运行 CoC 7e；把玩家自然语言编译为有限 Intent IR，并严格复制引擎签发的下一调用。
 ---
 
-# CoC Context Runtime v5.2.0
+# CoC Compiler Runtime 6.0.0
 
-把 `<coc-context-frame>` 视为本轮唯一权威输入。不要搜索 guide、规则、状态或源码，不要重复加载 Skill，也不要使用磁盘 fallback。四个工具缺失时停止游戏并要求重启 Hermes。
+`<coc-context-frame>` 是本轮唯一权威输入。不得搜索 guide、规则目录、状态、源码或历史工具调用；不得重复加载 Skill；不得使用磁盘 fallback。六个工具缺失时停止游戏并要求重启独立 CoC Hermes profile。
 
-| 需求 | 唯一工具 | 成功后 |
+## 生命周期与六工具
+
+| 当前目的 | 唯一工具 | 成功后 |
 |---|---|---|
-| 选择未知 | `coc_context_catalog` | 展示一次并等待玩家选择 |
-| `idle/preparing` 选择、建卡、开局 | `coc_context_setup` | 严格执行 `next_step` |
-| `active` 处理玩家行动 | `coc_context_play` | 严格复制 `next_call` |
-| 保存、恢复、放弃 | `coc_context_session` | 恢复后按已提交摘要叙述 |
+| idle，未知可用项 | `coc_context_catalog` | 展示一次，等待玩家选择 |
+| idle/preparing，选择、建卡、开局 | `coc_context_setup` | 严格执行 `next_step` |
+| active，编译/续行/决定/修改程序/成长 | `coc_context_turn` | 只复制 `next_call` |
+| 填写已签发 Form v11 | `coc_context_resolve` | 交付或复制自动续行 |
+| preparing/active，短摘要不足 | `coc_context_rules` | 使用一次摘录后回到原阶段 |
+| 保存、关闭、恢复、放弃 | `coc_context_session` | 严格执行返回状态 |
 
-Lifecycle 只有 `idle | preparing | active`。`waiting_for | ready_to_resolve` 是行动门状态，不是 lifecycle。
+泛化的“开始/想玩跑团”在 idle 时固定一次 catalog `modules + characters + saves`；只有玩家明确只问某一类目录时才请求子集。
 
-## 一个玩家消息的流程
+Lifecycle 只有 `idle | preparing | active`。行动门、程序暂停和待结算不是 lifecycle。
 
-1. 静默把该消息中所有明确 PC 行动放入一次 `submit`。调用参数就是完整对象；`operation` 必须是字符串。成功后本消息不得再次 `submit/continue`。
-2. 按 Keeper Skill 静默完成一次裁定，不在 Runtime 流程中复述裁定方案。玩家声明的方法和意图边界是最终输入：不得替角色换方法或追加下一步动作。
-3. 确需检定时，一次 check 只回答一个 purpose，并在首次提交中一次确定能力、难度、结构化依据、修正与 stakes；不要在多个技能间择优。
-4. 确定的非旅行持久变化使用 `effect_commitments`：确定性变化绑定 action，条件变化绑定精确 check stake。旅行结果只能等待表单的 `required_effect_slots`。
-5. `events` 只用于真实同步事件，`rules_needed` 只请求本轮确需的额外规则。未使用的 `checks/events/rules_needed/effect_commitments` 必须完全省略，禁止发送 `[]`。
-6. `waiting_for` 时只询问返回的缺少角色并结束。只有后续真实玩家消息才能 `continue`。
-7. `ready_to_resolve` 后直接复制 `next_call.arguments`，只替换显式占位符和必填效果槽。不要重算骰点、重选裁定、重建 JSON 或复述状态。
-8. narration block 必须保留 `scope + characters`。仅有必要的瞬时感官或动作衔接才增加非空 `lead_in`；不要在其中复述 outcome 或写入持久变化。引擎会把每个 `action_outcome` 恰好追加一次。
-9. `resolved` 后停止工具调用与二次创作，逐字交付 `delivery_text`。
+## 编译短路（高于后文解释）
 
-最小提交：
+收到 active 游戏输入后只做以下判定，不展开候选方案：
 
-```json
-{"operation":"submit","actions":[{"character":"调查员甲","kind":"act","intent":"检查桌面"}]}
+1. 玩家点名能力或机械方法：该步骤直接使用唯一对应 `ability_ref`，不读取或枚举角色技能表；数值由引擎解析。
+2. 玩家没有点名能力：普通观察、交谈、询问、请求、威胁或其他开放动作编译为 `deterministic`，完成其普通即时过程并在 outcome 中给出 NPC/环境的回答、拒绝或反馈；不得为了追求隐藏信息而替玩家选择技能。
+3. 只有规则明确要求的自动检定可以在未点名能力时加入 mechanic。
+4. 条件后续只继承自己的 `source_fragment`。例如玩家只说“失败后威胁”，该步骤执行威胁本身，但不自动变成“恐吓检定”。
+5. 若行动必须先得到新的玩家方法才能开始，则暂停并询问方法；不要列出心理学、话术、说服等候选项。
+6. 普通“失败”分支同时承接大失败；省略 `fumble` transition。只有玩家明确为大失败指定不同后续时才单列 `fumble`。
+
+确定路径后立即调用；不得在 reasoning 中复述本表、guide、角色技能值、stakes 或完整 IR。
+
+普通显式能力检定的 mechanic 只写 `{"kind":"ability_check","ability_ref":{...}}`。引擎固定补充 `1d100`、`difficulty=normal`、以 `step.intent` 为单一目的、标准成长语境和通用成功/失败边界。只有规则或明确客观阻力要求非普通难度时才加 `difficulty`；只有 guide/state 已明确独立孤注一掷后果时才加 `push_stakes`。IR 中禁止填写 `purpose/stakes/adjudication_basis/target/dice/development_context`。
+
+## 唯一短路卡
+
+每个真实玩家消息只做一次：
+
+1. 按角色识别玩家明确授权的有限步骤、顺序和条件。
+2. 编译为每名角色一个有限 DAG；没有新行动时不要编译。
+3. 严格执行上方编译短路；不得枚举替代技能或从目标反推技能。
+4. 不预测 gate、参与者、等待者、分支结果或骰点。
+5. 调用一次，然后只复制引擎签发的 `next_call`。
+6. `resolved` 后停止 reasoning 和工具，只交付 `delivery_text`。
+
+reasoning 预算：compile 前一句确定 IR；resolve 前一句确认填写当前表单；resolved 后零句。禁止 `Wait / Actually / reconsider` 式自我推翻、复述 schema、枚举角色卡或候选技能、预写 outcome、预演分支、搜索文件或重建调用史。内部 reasoning 可以使用当前 Keeper 上下文，但不要复述隐藏资料；最终 outcome 严格受玩家知情边界约束。
+
+## Intent Program
+
+每个程序固定包含：
+
+- `character`：唯一角色；
+- `entry_step_id`：唯一入口；
+- `steps`：最多 16 个，整条消息最多 32 个；
+- 每步必须有 `step_id`、`kind`、`source_fragment`、合法 `transitions`；
+- `act/travel` 必须有 `intent`；`pass` 只能来自玩家明确放弃且必须终止；
+- `spoken` 只保存玩家真实说出的 PC 台词，没有则省略。
+
+程序根严格且只能是 `{"character":...,"entry_step_id":...,"steps":[...]}`。`kind`、`intent`、`source_fragment`、`mechanics`、`transitions` 只属于 `steps[]`；绝不能把任何一个复制到程序根。
+
+`source_fragment` 必须忠实对应玩家授权。不得把合理的 NPC 回应误写成 PC 新决定；也不得把 Keeper 自己想做的下一步编进程序。
+
+结果码只使用下表，不猜同义词：
+
+| step/mechanic | transitions 合法键 |
+|---|---|
+| `deterministic` | `completed | blocked` |
+| `ability_check / opposed_check` | `success | failure`；`fumble` 仅在玩家明确给出不同分支时单列，否则自动沿 `failure` |
+| `effect_roll / sanity / pass` | `completed` |
+| `travel` | `arrived | blocked | traveling` |
+| `keeper_ruling` | 该节点声明的 `result_codes` |
+
+因此顺序确定性步骤只用 `completed → next step`，绝不能写 `success`。条件只用对应 mechanic 的结果码指向已获玩家授权的分支。检定失败预案写 `failure_policy=accept_and_branch`，没有该授权则省略。JSON 的必填字段、嵌套层级与枚举以本轮 `coc_context_turn` Schema 为唯一来源，不在 reasoning 中重新抄写。
+
+`accept_and_branch` 只用于玩家明确说出的失败预案；它表示玩家已经接受前一步失败并授权进入该分支，不再询问 Luck 或孤注一掷。未激活分支不掷骰、不产生 outcome、不进入叙事。
+
+`keeper_ruling` 若返回一个合法但未配置 transition 的阻断结果（例如 `blocked`），引擎暂停当前程序；后续真实玩家消息只能 `revise: skip | replace | cancel`。只有玩家已明确授权阻断后的去向时，才为该结果编写 transition。阻断 outcome 只写可观察反应，禁止解释 Keeper-only 的隐藏原因。
+
+无界命令如“一直追到抓住”为非法循环：询问有限边界，或只编译玩家已经明确给出的有限步骤。程序禁止循环、悬空引用、不可达步骤和同一角色的并行活动程序。
+
+## Mechanics
+
+- `deterministic`：无需骰点、但仍由 Form v11 写完整即时结果。
+- `keeper_ruling`：一个需要 guide/state 回答的有限语义问题；结果码必须有限。
+- `ability_check` / `opposed_check`：CoC 适配器读取角色档案并冻结骰点。
+- `effect_roll`：伤害等效果骰。
+- `sanity`：在 `request.kind=check | direct_loss` 中执行独立 SAN 流程。
+
+标准未受训技能由引擎解析基础值；模型不提交 target。玩家明确点名技能时，检定只回答一个 purpose、使用该能力领域。玩家没有点名机械方法时，普通行动先走确定性反馈；NPC 可以拒绝透露戒备信息，模型不得替玩家补选社交技能。
+
+旅行是 `kind=travel`，目标写入 `travel.to`。来源场景事实先决定是否开始移动；目标 guide 在下一上下文加载后才裁定 `arrived | blocked | traveling`。引擎不根据字符串或固定出口判断剧情。
+
+## 引擎边界
+
+- `collecting_actions`：只向 `programs_required_for` 中角色询问，后续真实玩家消息才 `continue`。
+- `awaiting_check_decision`：只交付引擎选择提示，后续真实玩家消息才 `decide`。
+- `ready_to_resolve`：原样复制 Form v11 调用，只填占位符。
+- `continuation_ready`：原样复制 `advance`，不得把缓冲正文提前交付。
+- `resolved`：只交付 `delivery_text`。
+- `paused`：等待玩家在新消息中 `skip | replace | cancel`，不自动改道。
+
+全局战斗、追逐和倒计时中，每名玩家控制且可行动 PC 每 tick 最多执行一个有行动成本步骤；其余已授权步骤保留到以后 tick。非计时状态下，引擎可连续结算已授权且无需新决定的步骤。
+
+## Form v11
+
+`coc_context_resolve` 没有 operation。它只接受签发的：
+
+```text
+form_id
+state_version
+form_hash
+answers.step_results
+answers.step_outcomes
+answers.sanity_responses
+answers.effects
+answers.narration
 ```
 
-能力检定的 `adjudication_basis` 必须使用下面的嵌套结构：
+- 每个执行步骤恰好一个 result、一个完整可串联的 outcome、一个 `outcome_ref(step_id)`。
+- 冻结 result、stake、SAN 和 effects 必须原样保留。
+- 同场角色用一个连续 block；分头按场景隔离。
+- `segments` 只排列 `outcome_ref`，不接受自由 prose。把共同环境、动作衔接和 NPC 第一轮回应写入相关 `step_outcome`，同一结果不得跨 outcome 重复。
+- 重要事实、认知、关系、剧情线、物品、机械与位置必须用唯一专属 effect。
+- effect 内的结构引用只可逐字取自 Form 的 `allowed_reference_ids`；不要发明新 NPC/物品引用。新公开事实可省略 `subject_refs`，或只引用已允许的角色与场景。
+- 多批次正文由引擎缓冲，到玩家决策边界后一次性交付。
 
-```json
-{
-  "ability_reason":"该能力为何能直接回答 purpose",
-  "difficulty_reason":"当前任务或 guide 中的具体阻力，以及它为何对应 difficulty",
-  "modifier_reason":"仅在存在 bonus/penalty 时填写"
-}
-```
-
-`bonus/penalty` 没有值时省略；存在任一修正时 `modifier_reason` 必填，否则必须省略。`continue` 模板中的 `actions: []` 只是待填写占位符；`resolve.answers.effects` 是唯一允许为空的必填数组。
-
-`position_note` 只写角色的纯空间锚点；门锁、照明、损坏或 NPC 状态等可变环境信息只能通过对应的结构化 effect 提交。
-
-## 一次决定原则
-
-- submit 前只形成一份最终决定：每名角色的 action、必要 check、真实同步 event、额外 rules 和确定的 effect commitments。不在可见 reasoning 中解释决策卡，不写 “Wait / Actually / reconsider” 式回退。
-- 不在 reasoning 中列候选技能或难度、复述 Schema/状态、生成多个 JSON 草稿或反复推翻已确定字段。若不能立即从玩家方法确定唯一技能，不得靠比较数值择优；重新检查裁定阶梯并选择“不检定”，或只在意图确实不明确时向玩家澄清。
-- resolve 的 outcome 占位符只填写 submit 前已经决定的结果；不得重读 guide 再找一种结果。“没有更多受支持信息”的首次决定必须原样保持。
-- action 只结算玩家明确声明的原子意图：开锁或开门不自动进入，发现不自动取得，抵达不自动进入内部。若 intent 明确包含场景内移动，结果必须同时绑定 `whereabouts_change/repositioned`。
-- resolve 阶段只填写返回表单；精确 repair 最多复制一次。`next_step=wait_for_player` 时不修复、不重试。
-- 模型不直接编辑状态；`pass` 只能来自玩家明确放弃；看见或发现物品不等于取得。
+没有 PC 行动的桌面澄清只依据 `PLAYER-KNOWN VIEW` 回答，不调用 turn；未知就说明尚不知道。

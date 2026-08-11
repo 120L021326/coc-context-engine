@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import re
 import sys
+from io import BytesIO
 from pathlib import Path
 
 from console_io import safe_print
@@ -51,11 +52,7 @@ def extract(mod_name: str, coc_root: Path, show_chapters: bool = False) -> int:
     try:
         import fitz
     except ImportError:
-        safe_print(
-            "错误: 缺少 PyMuPDF。请运行 `python -m pip install -r requirements.txt`。",
-            file=sys.stderr,
-        )
-        return 2
+        fitz = None
 
     pdf_path, error = find_pdf(mod_name, coc_root)
     if error:
@@ -64,10 +61,21 @@ def extract(mod_name: str, coc_root: Path, show_chapters: bool = False) -> int:
     assert pdf_path is not None
 
     pages: list[str] = []
-    with fitz.open(pdf_path) as document:
-        for index, page in enumerate(document, start=1):
-            pages.append(f"\n@@p{index}@@\n{page.get_text()}")
-        page_count = len(document)
+    if fitz is not None:
+        with fitz.open(pdf_path) as document:
+            for index, page in enumerate(document, start=1):
+                pages.append(f"\n@@p{index}@@\n{page.get_text()}")
+            page_count = len(document)
+    else:
+        try:
+            from pypdf import PdfReader
+        except ImportError:
+            safe_print("错误: 缺少 PyMuPDF；也没有可用的 pypdf 后备。请安装 requirements.txt。", file=sys.stderr)
+            return 2
+        document = PdfReader(BytesIO(pdf_path.read_bytes()))
+        for index, page in enumerate(document.pages, start=1):
+            pages.append(f"\n@@p{index}@@\n{page.extract_text() or ''}")
+        page_count = len(document.pages)
 
     output_dir = coc_root / "build" / "modules"
     output_dir.mkdir(parents=True, exist_ok=True)

@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "revision": 1,
+  "identity": {"name": "小明", "occupation": "地方记者", "age": 31},
+  "attributes": {"STR": 50, "CON": 55, "SIZ": 55, "DEX": 60, "APP": 50, "INT": 70, "POW": 60, "EDU": 70},
+  "derived": {"hp_max": 11, "san_max": 99, "mp_max": 12, "mov": 8, "db": "0", "build": 0, "dodge": 30},
+  "skills": {
+    "spot_hidden": {"id": "spot_hidden", "label": "侦查", "value": 70, "development_mark": false},
+    "library_use": {"id": "library_use", "label": "图书馆使用", "value": 55, "development_mark": false},
+    "listen": {"id": "listen", "label": "聆听", "value": 60, "development_mark": false},
+    "persuade": {"id": "persuade", "label": "说服", "value": 45, "development_mark": false},
+    "mechanical_repair": {"id": "mechanical_repair", "label": "机械维修", "value": 40, "development_mark": false},
+    "cthulhu_mythos": {"id": "cthulhu_mythos", "label": "克苏鲁神话", "value": 0, "development_mark": false}
+  },
+  "stats": {"hp": 11, "san": 60, "mp": 12, "luck": 55},
+  "conditions": [],
+  "notes": [],
+  "sanity": {"day_id": "scenario-day-1", "day_start_san": 60, "day_loss": 0, "habituation": {}, "insanity": null, "mental_hardening": false},
+  "processed_development_ids": [],
+  "background": {"理念": "事实必须经得起核对。", "重要之人": "仍在报社工作的老编辑。"},
+  "equipment": ["记者证", "记事本", "手电筒"],
+  "weapons": []
+}

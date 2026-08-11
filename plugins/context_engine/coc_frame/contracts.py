@@ -1,14 +1,19 @@
-"""Single DeepSeek-compatible JSON Schema source for the four v5 tools."""
+"""Single DeepSeek-compatible JSON Schema source for six v6 compiler tools."""
 from __future__ import annotations
 
+from copy import deepcopy
 from typing import Any
 
+from .coc_adapter import mechanic_result_domain
+from .rule_library import RULE_SOURCE_IDS
 from .routing import REQUESTABLE_RULES
 from .state_contract import EFFECT_CONTRACTS
+from .trpg_kernel import intent_program_schema
 
 
 TEXT = {"type": "string", "minLength": 1}
 CHARACTER = {**TEXT, "description": "当前会话中的精确角色名。"}
+MODULE_REFERENCE = {**TEXT, "description": "模组结构引用。优先精确复制 coc_context_catalog 返回的 modules[].id 或 modules[].setup_call；引擎也会把唯一完全相等的展示 title 确定性规范化为 canonical module_id，不进行模糊匹配。"}
 STRING_ARRAY = {"type": "array", "uniqueItems": True, "items": TEXT}
 OMIT_EMPTY = "可选字段；仅在至少有一项时发送。没有内容时必须完全省略该字段，不得发送空数组 []。"
 
@@ -51,22 +56,24 @@ def disclosure() -> dict[str, Any]:
     ]}
 
 
-def action() -> dict[str, Any]:
-    spoken = {"type": "string", "description": "仅填写玩家实际说出的 PC 台词；没有则省略。"}
-    intent = {**TEXT, "description": "按玩家原始声明的粒度记录唯一意图，不得用 guide 隐藏内容扩写，也不得自动追加下一步动作。开锁/开门不等于跨过入口，发现不等于取得，抵达地点不等于进入内部；只有玩家原话明确包含后续动作时才一并记录。"}
-    return {"oneOf": [
-        obj({"character": CHARACTER, "kind": literal("act"), "intent": intent, "spoken": spoken}, ["character", "kind", "intent"]),
-        obj({"character": CHARACTER, "kind": literal("pass"), "spoken": spoken}, ["character", "kind"]),
-        obj({"character": CHARACTER, "kind": literal("travel"), "intent": intent, "spoken": spoken, "travel": obj({"to": {**TEXT, "description": "目标场景 guide 文件名。"}, "required_ticks": {"type": "integer", "minimum": 2, "description": "仅在计时旅行需要多个时间片时填写。"}}, ["to"])}, ["character", "kind", "intent", "travel"]),
-    ]}
-
-
 def check() -> dict[str, Any]:
-    purpose = {**TEXT, "description": "只写一个真正不确定、且其结果边界已由当前 guide、世界状态或规则支持的问题，并且只使用一个技能领域。确定性拿取、无争议动作、明显感官事实和基本布局不建立检定；不得为了使行动值得掷骰而创造新线索、新事实或第二个问题。"}
-    common = {"id": TEXT, "dice": {"type": "string", "pattern": "^[0-9]*[dD][0-9]+([+-][0-9]+)?$"}, "actors": {"type": "array", "minItems": 1, "uniqueItems": True, "items": CHARACTER}, "trigger": {"type": "string", "enum": ["declared", "automatic"]}, "purpose": purpose, "hidden": {"type": "boolean"}}
+    purpose = {**TEXT, "description": "只写一个真正不确定、且其结果边界已由当前 guide、世界状态或规则支持的问题，并且只使用一个技能领域。优先承接玩家最近明确提出的单一未解决目标，不得把身份、动机、关系和其他秘密合并成一次检定。确定性拿取、无争议动作、明显感官事实和基本布局不建立检定；不得为了使行动值得掷骰而创造新线索、新事实或第二个问题。"}
+    dice = {"type": "string", "pattern": "^[0-9]*[dD][0-9]+([+-][0-9]+)?$"}
+    ability_ref = {"oneOf": [
+        obj({"kind": literal("skill"), "id": {**TEXT, "description": "稳定技能 ID。模型只选择 ID；训练值、基础值和目标值均由引擎私有解析，不在 compile 阶段读取或讨论。"}}, ["kind", "id"]),
+        obj({"kind": literal("attribute"), "id": {"type": "string", "enum": ["STR", "CON", "SIZ", "DEX", "APP", "INT", "POW", "EDU"], "description": "八项属性的稳定 ID；引擎据此读取当前值。"}}, ["kind", "id"]),
+    ], "description": "角色档案能力引用。模型只提交 kind/id，不提交 target。"}
+    common = {
+        "id": {**TEXT, "description": "本行动门内唯一且重试稳定的检定 ID；已有 ID 会复用冻结结果而不是重掷。"},
+        "dice": {**dice, "description": "检定骰表达式；能力/对抗检定通常固定为 1d100。"},
+        "character": CHARACTER,
+        "trigger": {"type": "string", "enum": ["declared", "automatic"], "description": "declared 需要对应玩家 action；automatic 不要求角色另行声明。"},
+        "purpose": purpose,
+        "hidden": {"type": "boolean", "description": "可选；true 时仍结算并入账，但不生成玩家可见检定行。"},
+    }
     stakes = obj({
-        "success": {**TEXT, "description": "达到声明难度时允许的完整结果边界；只回答 action.intent 与 purpose，不得替角色追加下一步动作。开锁/开门不自动使角色跨过入口，发现不自动取得，抵达不自动进入内部。结果必须能从当前 guide、世界状态、规则或声明动作的直接机械结果得到，不得新造日期、身份、关系、物品或线索。大成功、极限、困难和普通成功均不得超出此边界。若成功是否造成永久破坏有意义，必须在掷骰前明确写入。"},
-        "failure": {**TEXT, "description": "未达到声明难度时允许的普通失败边界；必须受同一已加载信息边界约束，不得在掷骰后扩大代价。"},
+        "success": {**TEXT, "description": "达到声明难度时允许的完整结果边界；只回答 action.intent 与 purpose，不得替角色追加下一项独立行动。开锁/开门不自动使角色跨过入口，发现不自动取得，抵达不自动进入内部。结果必须能从当前 guide、世界状态、规则或声明动作的直接机械结果得到，不得新造日期、身份、关系、物品或线索。大成功、极限、困难和普通成功均不得超出此边界。若成功是否造成永久破坏有意义，必须在掷骰前明确写入。"},
+        "failure": {**TEXT, "description": "未达到声明难度时允许的普通失败边界；只表示没有解决 purpose，不得抹去无条件可见的基础事实，也不得把未发现异常写成对象确定正常。必须受同一已加载信息边界约束，不得在掷骰后扩大代价。"},
         "fumble": {**TEXT, "description": "可选；仅当大失败确有不同且已预先确定的后果时填写。省略时大失败沿用 failure。"},
     }, ["success", "failure"])
     basis = obj({
@@ -86,12 +93,12 @@ def check() -> dict[str, Any]:
             "description": "仅在填写 bonus 或 penalty 时说明当前工具、方法、协助、伤势或环境为何产生该临时修正；没有修正时省略。",
         },
     }, ["ability_reason", "difficulty_reason"])
-    ability_name = {**TEXT, "description": "能直接回答 purpose 的唯一能力或属性名；不得因为数值更高而改用只负责观察、但不能解释专业含义的技能。"}
-    ability = {**common, "kind": literal("ability"), "ability": ability_name, "target": {"type": "integer", "minimum": 0, "maximum": 100, "description": "角色当前该项能力或属性的精确值。"}, "difficulty": {"type": "string", "enum": ["normal", "hard", "extreme"], "description": "任务本身内在阻力对应的难度：普通、困难或极难。不得为了制造紧张感、保护模组路线或补偿奖惩骰而改变；情境有利/不利只写 bonus/penalty。"}, "adjudication_basis": basis, "bonus": {"type": "integer", "minimum": 1, "description": "可选；仅表示工具、方法、协助或环境带来的奖励骰数量。没有奖励骰时完全省略。"}, "penalty": {"type": "integer", "minimum": 1, "description": "可选；仅表示工具、方法、伤势或环境带来的惩罚骰数量。没有惩罚骰时完全省略。"}, "stakes": stakes}
+    push_stakes = obj({"failure": TEXT, "fumble": TEXT}, ["failure"], description="可选；默认省略。只有当前 guide、状态或规则明确支持一个具体且独立的孤注一掷失败后果时才填写，并在第一次掷骰前冻结；不得仅为提供 push 选项而临时创造后果。")
+    ability = {**common, "kind": literal("ability"), "ability_ref": ability_ref, "difficulty": {"type": "string", "enum": ["normal", "hard", "extreme"], "description": "任务内在阻力对应的普通、困难或极难要求；不是角色能力值。"}, "adjudication_basis": basis, "development_context": obj({"kind": literal("standard")}, ["kind"], description="普通技能检定的成长语境；资格仍由引擎按骰点、奖励骰和后续决策推导。"), "bonus": {"type": "integer", "minimum": 1, "description": "奖励骰数量；存在时 modifier_reason 必填，且本检定不产生成长标记。"}, "penalty": {"type": "integer", "minimum": 1, "description": "惩罚骰数量；存在时 modifier_reason 必填。"}, "stakes": stakes, "push_stakes": push_stakes}
     effect = {**common, "kind": literal("effect")}
     ability_branch = obj(
         ability,
-        ["id", "kind", "ability", "target", "difficulty", "adjudication_basis", "dice", "actors", "trigger", "purpose", "stakes"],
+        ["id", "kind", "character", "ability_ref", "difficulty", "adjudication_basis", "development_context", "dice", "trigger", "purpose", "stakes"],
         allOf=[
             {
                 "if": {"anyOf": [{"required": ["bonus"]}, {"required": ["penalty"]}]},
@@ -107,46 +114,151 @@ def check() -> dict[str, Any]:
             },
         ],
     )
-    return {"oneOf": [ability_branch, obj(effect, ["id", "kind", "dice", "actors", "trigger", "purpose"])]}
+    opponent = {"oneOf": [
+        obj({"kind": literal("character"), "character": CHARACTER, "ability_ref": ability_ref}, ["kind", "character", "ability_ref"]),
+        obj({"kind": literal("npc"), "npc_id": TEXT, "label": TEXT, "ability": TEXT, "target": {"type": "integer", "minimum": 0, "maximum": 100}}, ["kind", "npc_id", "label", "ability", "target"]),
+    ]}
+    opposed = obj({**common, "kind": literal("opposed"), "ability_ref": ability_ref, "opponent": opponent, "adjudication_basis": basis, "development_context": obj({"kind": literal("opposed")}, ["kind"]), "bonus": {"type": "integer", "minimum": 1}, "penalty": {"type": "integer", "minimum": 1}, "stakes": stakes}, ["id", "kind", "character", "ability_ref", "opponent", "adjudication_basis", "development_context", "dice", "trigger", "purpose", "stakes"])
+    effect_branch = obj({"id": TEXT, "kind": literal("effect"), "dice": dice, "actors": {"type": "array", "minItems": 1, "uniqueItems": True, "items": CHARACTER}, "trigger": {"type": "string", "enum": ["declared", "automatic"]}, "purpose": purpose, "hidden": {"type": "boolean"}}, ["id", "kind", "dice", "actors", "trigger", "purpose"])
+    return {"oneOf": [ability_branch, opposed, effect_branch]}
 
 
-def effect_commitment() -> dict[str, Any]:
-    """A model-declared durable effect trigger, frozen before resolution.
-
-    The engine deliberately does not infer these triggers from natural-language
-    intents or stake text.  The Keeper declares the semantic link once and the
-    form later locks only the effects whose trigger actually applies.
-    """
-    action_trigger = obj({
-        "kind": literal("action"),
-        "character": CHARACTER,
-    }, ["kind", "character"])
-    check_trigger = obj({
-        "kind": literal("check_stake"),
-        "check_id": TEXT,
-        "stake": {"type": "string", "enum": ["success", "failure", "fumble"]},
-    }, ["kind", "check_id", "stake"])
+def rule_options() -> dict[str, Any]:
     return obj({
-        "trigger": {
-            "oneOf": [action_trigger, check_trigger],
-            "description": "action 表示该角色声明中不依赖骰点的确定性持久变化；check_stake 表示只在指定检定实际采用该 stake 时发生。任何场景内位置变化都必须用 whereabouts_change/repositioned 绑定，不能只写进 outcome。travel 的 arrived/blocked/traveling 不得在这里提前声明，必须等待目的地上下文并从 resolution form 的 required_effect_slots 选择。",
+        "sanity": obj({"mental_hardening": {"type": "boolean", "description": "是否开放精神固化可选规则；角色仍需满足条件并由玩家明确同意。"}, "multiple_checks": {"type": "boolean", "description": "是否开放多重理智检定；默认应为 false。"}}, ["mental_hardening", "multiple_checks"]),
+        "luck_spending": {"type": "boolean", "description": "是否允许玩家在引擎提供合法选项时花费 Luck 调整失败检定。"},
+    }, ["sanity", "luck_spending"])
+
+
+def sanity_request() -> dict[str, Any]:
+    expression = {"type": "string", "pattern": "^(0|[1-9][0-9]*|[0-9]*[dD][0-9]+([+-][0-9]+)?)$", "description": "SAN 损失表达式，如 0、1、1d6 或 1d10+2；由引擎掷骰。"}
+    source = obj({"id": {**TEXT, "description": "跨遭遇稳定的 SAN 来源 ID，用于习惯恐惧累计。"}, "label": {**TEXT, "description": "玩家可见的 SAN 来源名称。"}}, ["id", "label"])
+    loss = obj({"success": {**expression, "description": "SAN 检定成功时的损失表达式。"}, "failure": {**expression, "description": "SAN 检定失败时的损失表达式，也是该来源习惯上限和大失败最大损失的依据。"}}, ["success", "failure"])
+    common = {
+        "id": {**TEXT, "description": "本行动门内唯一且重试稳定的 SAN 请求 ID。"},
+        "character": CHARACTER,
+        "day_id": {**TEXT, "description": "模组内当前日期的稳定 ID；变化时引擎重置日初 SAN 与当日累计。"},
+        "bout_mode": {"type": "string", "enum": ["real_time", "summary"], "description": "real_time 逐时间片处理疯狂发作与控制权；summary 用总结式表现，不建立实时控制门。"},
+        "reason": {**TEXT, "description": "角色本次为何实际感知到该 SAN 来源；不能替代 source.id。"},
+    }
+    checked = obj({**common, "kind": literal("check"), "source": source, "loss": loss}, ["kind", "id", "character", "source", "loss", "day_id", "bout_mode", "reason"])
+    component = obj({"source": source, "loss": loss}, ["source", "loss"], description="一个独立组成威胁及其成功/失败损失。")
+    multiple = obj({**common, "kind": literal("check"), "components": {"type": "array", "minItems": 2, "items": component, "description": "至少两个 source.id 互不相同的组成威胁。"}}, ["kind", "id", "character", "components", "day_id", "bout_mode", "reason"], description="仅当 setup.rule_options.sanity.multiple_checks=true 时使用；引擎为每个组成威胁独立执行 SAN 检定和损失计算，再采用最高的实际 SAN 损失。")
+    direct = obj({**common, "kind": literal("direct_loss"), "source": source, "loss": expression}, ["kind", "id", "character", "source", "loss", "day_id", "bout_mode", "reason"])
+    return {"oneOf": [checked, multiple, direct]}
+
+
+def _without_properties(schema: dict[str, Any], names: set[str]) -> dict[str, Any]:
+    value = deepcopy(schema)
+    value["properties"] = {key: row for key, row in value.get("properties", {}).items() if key not in names}
+    value["required"] = [key for key in value.get("required", []) if key not in names]
+    return value
+
+
+def mechanic() -> dict[str, Any]:
+    """CoC-specific mechanic payload embedded in the generic Intent IR."""
+
+    deterministic = obj(
+        {"kind": literal("deterministic")},
+        ["kind"],
+        description="确定性即时动作；transitions 只能使用 completed 或 blocked，正常完成必须写 completed。",
+    )
+    ruling = obj(
+        {
+            "kind": literal("keeper_ruling"),
+            "question": {
+                **TEXT,
+                "maxLength": 240,
+                "description": "只能由当前 guide/state 回答的一个有限语义问题；引擎不解释其自然语言。",
+            },
+            "result_codes": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 5,
+                "uniqueItems": True,
+                "items": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,31}$"},
+                "description": "Keeper 在 Form v11 中只能选择其中一个结果码。",
+            },
         },
-        "effect": effect(),
-    }, ["trigger", "effect"])
+        ["kind", "question", "result_codes"],
+    )
+
+    branches = check()["oneOf"]
+    full_ability = _without_properties(branches[0], {"id", "character", "trigger"})
+    ability = obj(
+        {
+            "kind": literal("ability_check"),
+            "ability_ref": full_ability["properties"]["ability_ref"],
+            "difficulty": {
+                "type": "string",
+                "enum": ["normal", "hard", "extreme"],
+                "description": "可选；仅当前规则或明确客观阻力要求非普通难度时填写。省略固定为 normal。",
+            },
+            "hidden": full_ability["properties"]["hidden"],
+            "bonus": full_ability["properties"]["bonus"],
+            "penalty": full_ability["properties"]["penalty"],
+            "push_stakes": {
+                **full_ability["properties"]["push_stakes"],
+                "description": "可选；仅当前 guide/state 已明确一个独立孤注一掷失败后果时填写。普通检定省略。",
+            },
+        },
+        ["kind", "ability_ref"],
+        description="最小 CoC 能力检定引用。玩家点名能力时通常只提交 kind + ability_ref；引擎固定使用 1d100、step.intent 作为单一目的、普通难度和通用成功/失败边界，并解析训练值或基础值。模型不得在 compile 中撰写 purpose、stakes、adjudication_basis、target、dice 或 development_context。transitions 使用 success/failure；fumble 可选，省略时沿 failure。",
+    )
+    opposed = _without_properties(branches[1], {"id", "character", "trigger"})
+    opposed["properties"]["kind"] = literal("opposed_check")
+    opposed["description"] = "CoC 对抗检定；仅当玩家明确指定机械方法，或规则明确要求对抗时使用；不得从期望结果反推技能。transitions 使用 success/failure；fumble 可选，省略时自动沿 failure 端点。"
+    effect_roll = _without_properties(branches[2], {"id", "actors", "trigger"})
+    effect_roll["properties"]["kind"] = literal("effect_roll")
+    effect_roll["description"] = "效果骰；transitions 只能使用 completed。"
+
+    sanity_branches: list[dict[str, Any]] = []
+    for branch in sanity_request()["oneOf"]:
+        payload = _without_properties(branch, {"id", "character"})
+        sanity_branches.append(payload)
+    sanity = obj(
+        {
+            "kind": literal("sanity"),
+            "request": {"oneOf": sanity_branches},
+        },
+        ["kind", "request"],
+        description="独立 SAN 流程；transitions 只能使用 completed。",
+    )
+    return {
+        "oneOf": [deterministic, ruling, ability, opposed, effect_roll, sanity],
+        "description": "可选；省略等价于 deterministic。普通观察、交谈、询问、请求、威胁或移动等开放动作在玩家未指定机械方法时不附加能力检定，先完成其普通即时过程并获得世界反馈。条件后续只能使用自身 source_fragment 授权的 mechanic。检定只在步骤实际激活后由引擎掷骰。",
+    }
+
+
+def effect_template() -> dict[str, Any]:
+    """A durable effect template bound to one IR step result code."""
+
+    return obj(
+        {
+            "when": {
+                **TEXT,
+                "maxLength": 64,
+                "description": "本步骤的一个合法结果码；只有该结果实际生效时才锁定 effect。",
+            },
+            "effect": effect(),
+        },
+        ["when", "effect"],
+    )
 
 
 def narration() -> dict[str, Any]:
     scene_scope = obj({"kind": literal("scene"), "scene_id": TEXT}, ["kind", "scene_id"])
     transit_scope = obj({"kind": literal("transit"), "origin_scene_id": TEXT, "destination_scene_id": TEXT}, ["kind", "origin_scene_id", "destination_scene_id"])
+    segment = obj(
+        {"kind": literal("outcome_ref"), "step_id": TEXT},
+        ["kind", "step_id"],
+        description="在此位置插入该步骤唯一权威 step_outcome；每个已执行步骤必须且只能引用一次。共享环境、动作衔接和 NPC 即时回应直接写入相应 step_outcome，不另写重复 prose。",
+    )
     block = obj({
         "scope": {"oneOf": [scene_scope, transit_scope]},
         "characters": {"type": "array", "minItems": 1, "uniqueItems": True, "items": CHARACTER},
-        "lead_in": {
-            **TEXT,
-            "maxLength": 500,
-            "description": "可选的瞬时感官或动作衔接，只在确有内容时填写；不得复述 action_outcomes，也不得引入持久损坏、取得、位置、事实或机械变化。最终结果由引擎唯一追加。",
-        },
-    }, ["scope", "characters"])
+        "segments": {"type": "array", "minItems": 1, "items": segment, "description": "连续叙事的步骤顺序；精确包含本 block 所有执行步骤的 outcome_ref，不接受自由 prose。"},
+    }, ["scope", "characters", "segments"])
     return obj({
         "blocks": {"type": "array", "minItems": 1, "items": block},
         "closing_mode": {"type": "string", "enum": ["ask_actions", "none"], "description": "ask_actions 由引擎按当前可行动角色生成提问；none 不追加提问。"},
@@ -173,8 +285,11 @@ def effect() -> dict[str, Any]:
         obj({"kind": literal("item_placement_change"), "operation": {"type": "string", "enum": ["place", "transfer"]}, "item_id": TEXT, "label": TEXT, "holder": holder}, ["kind", "operation", "item_id", "holder"]),
         obj({"kind": literal("item_placement_change"), "operation": literal("consume"), "item_id": TEXT, "character": CHARACTER}, ["kind", "operation", "item_id", "character"]),
         obj({"kind": literal("mechanical_change"), "character": CHARACTER, "stats": obj({key: {"type": "integer"} for key in ("hp", "san", "mp", "luck")}, minProperties=1), "conditions": delta(), "notes": delta()}, ["kind", "character"], anyOf=[{"required": ["stats"]}, {"required": ["conditions"]}, {"required": ["notes"]}]),
+        obj({"kind": literal("skill_mark_change"), "character": CHARACTER, "skill_id": TEXT, "marked": {"type": "boolean"}}, ["kind", "character", "skill_id", "marked"], description="引擎生成的成长标记；模型只能从 locked_effects 原样复制。"),
+        obj({"kind": literal("sanity_state_change"), "character": CHARACTER, "stats": obj({"san": {"type": "integer", "minimum": 0}}, ["san"]), "sanity": {"type": "object"}, "conditions": delta()}, ["kind", "character", "stats", "sanity"], description="引擎生成的 SAN 原子状态；模型只能从 locked_effects 原样复制。"),
+        obj({"kind": literal("sanity_option_change"), "character": CHARACTER, "mental_hardening": literal(True)}, ["kind", "character", "mental_hardening"], description="仅在启用可选规则、角色满足条件且玩家明确同意时激活精神固化。"),
         obj({"kind": literal("scene_record_change"), "scene_id": TEXT, "phase": {"type": "string", "enum": ["exploration", "combat", "sanity", "chase", "healing", "endgame"]}, "summary": {"type": "string"}, "npc_ids": delta(), "rule_bundle_ids": delta()}, ["kind", "scene_id"], minProperties=3),
-        obj({"kind": literal("eligibility_change"), "character": CHARACTER, "can_act": {"type": "boolean"}, "reason": {"type": "string"}, "restore_at_tick": {"type": ["integer", "null"]}}, ["kind", "character", "can_act"]),
+        obj({"kind": literal("eligibility_change"), "character": CHARACTER, "can_act": {"type": "boolean"}, "controller": {"type": "string", "enum": ["player", "keeper", "none"]}, "reason": {"type": "string"}, "restore_at_tick": {"type": ["integer", "null"]}}, ["kind", "character", "can_act"]),
         obj({"kind": literal("clock_change"), "operation": literal("set"), "countdown_id": TEXT, "remaining_ticks": {"type": "integer", "minimum": 1}, "scope": scope()}, ["kind", "operation", "countdown_id", "remaining_ticks", "scope"]),
         obj({"kind": literal("clock_change"), "operation": literal("remove"), "countdown_id": TEXT}, ["kind", "operation", "countdown_id"]),
     ]
@@ -203,38 +318,150 @@ def complete_character() -> dict[str, Any]:
     properties["background"] = {"type": "object", "minProperties": 2, "additionalProperties": {"type": "string", "minLength": 1}}
     return obj(properties, ["name", "occupation", "attributes", "luck", "skills", "background", "equipment"])
 
-
 def get_tool_schemas() -> list[dict[str, Any]]:
-    catalog = obj({"kinds": {"type": "array", "minItems": 1, "uniqueItems": True, "items": {"type": "string", "enum": ["modules", "characters", "saves"]}}}, ["kinds"])
-    setup = root([
-        obj({"operation": literal("select"), "module": TEXT, "characters": {"type": "array", "minItems": 1, "uniqueItems": True, "items": CHARACTER}}, ["operation"], anyOf=[{"required": ["module"]}, {"required": ["characters"]}]),
-        obj({"operation": literal("begin_character")}, ["operation"]),
-        obj({"operation": literal("update_character"), "patch": character_patch()}, ["operation", "patch"]),
-        obj({"operation": literal("finalize_character"), "character": complete_character(), "add_to_session": {"type": "boolean"}}, ["operation", "character", "add_to_session"]),
-        obj({"operation": literal("start"), "module": TEXT, "characters": {"type": "array", "minItems": 1, "uniqueItems": True, "items": CHARACTER}}, ["operation"]),
-    ])
-    submit = obj({
-        "operation": literal("submit"),
-        "actions": {"type": "array", "minItems": 1, "items": action(), "description": "本次玩家明确声明的一个或多个角色行动。"},
-        "checks": {"type": "array", "minItems": 1, "items": check(), "description": OMIT_EMPTY + " 一旦 Keeper 决定需要检定，必须与对应 action 放在本次 submit；不得等待 resolution form。"},
-        "events": {"type": "array", "minItems": 1, "items": event(), "description": OMIT_EMPTY + " 只用于确实存在且具有结构化影响范围的剧情事件；不得用于包装互不依赖的角色行动。"},
-        "rules_needed": {"type": "array", "minItems": 1, "uniqueItems": True, "items": {"type": "string", "enum": list(REQUESTABLE_RULES)}, "description": OMIT_EMPTY + " 只请求当前 route 尚未稳定加载但本次确实需要的规则包。"},
-        "effect_commitments": {"type": "array", "minItems": 1, "items": effect_commitment(), "description": OMIT_EMPTY + " 只声明本轮已经能够确定的持久状态语义：明确拿取等确定变化绑定 action；检定 stake 中预先声明的持久后果绑定 check_stake。travel 的 arrived/blocked/traveling 永远不在这里填写，必须等目的地 guide 加载后从表单 required_effect_slots 选择。位置只记录空间锚点，门锁、照明、损坏等可变环境状态只写 world_fact_change，不得在 position_note 双写。引擎不从自然语言推断。"},
-    }, ["operation", "actions"])
-    continue_call = obj({
-        "operation": literal("continue"),
-        "gate_id": TEXT,
-        "actions": {"type": "array", "minItems": 1, "items": action(), "description": "只填写 waiting_for 中本次新声明角色的行动；工具模板中的 [] 是待填写占位符，填好前不得调用。"},
-        "checks": {"type": "array", "minItems": 1, "items": check(), "description": OMIT_EMPTY + " 只能包含这些新 actions 对应的检定。"},
-        "effect_commitments": {"type": "array", "minItems": 1, "items": effect_commitment(), "description": OMIT_EMPTY + " 只能绑定本次新增 action 或 check；确定性持久变化绑定 action，stake 的持久后果绑定 check_stake。travel 的 arrived/blocked/traveling 不得提前绑定。"},
-    }, ["operation", "gate_id", "actions"])
-    answers = obj({"action_outcomes": {"type": "object", "minProperties": 1, "additionalProperties": TEXT}, "effects": {"type": "array", "items": effect(), "description": "必填数组；必须保留表单预填的 locked_effects。只有模板本身为空且没有其他状态变化时发送 []；这是空可选字段省略规则的唯一数组例外。"}, "narration": narration()}, ["action_outcomes", "effects", "narration"])
-    resolve = obj({"operation": literal("resolve"), "form_id": TEXT, "state_version": {"type": "integer", "minimum": 0}, "form_hash": TEXT, "answers": answers}, ["operation", "form_id", "state_version", "form_hash", "answers"])
-    play = root([submit, continue_call, resolve])
-    session = root([obj({"operation": literal("save"), "label": {"type": "string"}, "close": {"type": "boolean"}}, ["operation"]), obj({"operation": literal("resume"), "save_id": TEXT}, ["operation", "save_id"]), obj({"operation": literal("discard"), "confirm": literal(True)}, ["operation", "confirm"])])
+    """Return the six phase-specific v6 public tools."""
+
+    catalog = obj(
+        {
+            "kinds": {
+                "type": "array",
+                "minItems": 1,
+                "uniqueItems": True,
+                "items": {"type": "string", "enum": ["modules", "characters", "saves"]},
+            }
+        },
+        ["kinds"],
+    )
+    setup = root(
+        [
+            obj(
+                {
+                    "operation": literal("select"),
+                    "module": MODULE_REFERENCE,
+                    "characters": {"type": "array", "minItems": 1, "uniqueItems": True, "items": CHARACTER},
+                    "rule_options": rule_options(),
+                },
+                ["operation"],
+                anyOf=[{"required": ["module"]}, {"required": ["characters"]}, {"required": ["rule_options"]}],
+            ),
+            obj({"operation": literal("begin_character")}, ["operation"]),
+            obj({"operation": literal("update_character"), "patch": character_patch()}, ["operation", "patch"]),
+            obj(
+                {"operation": literal("finalize_character"), "character": complete_character(), "add_to_session": {"type": "boolean"}},
+                ["operation", "character", "add_to_session"],
+            ),
+            obj(
+                {
+                    "operation": literal("start"),
+                    "module": MODULE_REFERENCE,
+                    "characters": {"type": "array", "minItems": 1, "uniqueItems": True, "items": CHARACTER},
+                    "rule_options": rule_options(),
+                    "opening": obj(
+                        {
+                            "hook_id": TEXT,
+                            "character_motives": {
+                                "type": "object",
+                                "minProperties": 1,
+                                "additionalProperties": {**TEXT, "maxLength": 240},
+                            },
+                        },
+                        ["hook_id", "character_motives"],
+                    ),
+                },
+                ["operation"],
+            ),
+        ]
+    )
+
+    program = intent_program_schema(mechanic(), effect_template(), event(), list(REQUESTABLE_RULES))
+    # One shared definition keeps the provider-visible compiler contract small.
+    # compile, continue, and revise all reference this exact schema instead of
+    # serializing three independent copies that can drift or waste prompt tokens.
+    program_ref = {"$ref": "#/$defs/intent_program"}
+    programs = {"type": "array", "minItems": 1, "items": program_ref}
+    compile_call = obj({"operation": literal("compile"), "programs": programs}, ["operation", "programs"])
+    continue_call = obj({"operation": literal("continue"), "gate_id": TEXT, "programs": programs}, ["operation", "gate_id", "programs"])
+    advance = obj({"operation": literal("advance"), "continuation_token": TEXT}, ["operation", "continuation_token"])
+    decision = {
+        "oneOf": [
+            obj({"check_id": TEXT, "choice": literal("accept")}, ["check_id", "choice"]),
+            obj(
+                {"check_id": TEXT, "choice": literal("spend_luck"), "desired_level": {"type": "string", "enum": ["normal", "hard", "extreme"]}},
+                ["check_id", "choice", "desired_level"],
+            ),
+            obj({"check_id": TEXT, "choice": literal("push"), "approach": TEXT}, ["check_id", "choice", "approach"]),
+        ]
+    }
+    decide = obj(
+        {
+            "operation": literal("decide"),
+            "gate_id": TEXT,
+            "decisions": {"type": "array", "minItems": 1, "items": decision},
+        },
+        ["operation", "gate_id", "decisions"],
+    )
+    revise = obj(
+        {
+            "operation": literal("revise"),
+            "program_id": TEXT,
+            "command": {"type": "string", "enum": ["skip", "cancel", "replace"]},
+            "replacement": program_ref,
+        },
+        ["operation", "program_id", "command"],
+        allOf=[
+            {
+                "if": {"properties": {"command": {"enum": ["replace"]}}},
+                "then": {"required": ["replacement"]},
+                "else": {"not": {"required": ["replacement"]}},
+            }
+        ],
+    )
+    develop = obj(
+        {
+            "operation": literal("develop"),
+            "development_id": TEXT,
+            "characters": {"type": "array", "minItems": 1, "uniqueItems": True, "items": CHARACTER},
+            "recover_luck": {"type": "boolean"},
+        },
+        ["operation", "development_id", "characters", "recover_luck"],
+    )
+    turn = root([compile_call, continue_call, advance, decide, revise, develop])
+    turn["$defs"] = {"intent_program": program}
+
+    sanity_response = obj({"involuntary_action": TEXT, "bout_manifestation": TEXT}, minProperties=1)
+    answers = obj(
+        {
+            "step_results": {"type": "object", "minProperties": 1, "additionalProperties": TEXT},
+            "step_outcomes": {"type": "object", "minProperties": 1, "additionalProperties": TEXT},
+            "sanity_responses": {"type": "object", "additionalProperties": sanity_response},
+            "effects": {"type": "array", "items": effect()},
+            "narration": narration(),
+        },
+        ["step_results", "step_outcomes", "sanity_responses", "effects", "narration"],
+    )
+    resolve = obj(
+        {"form_id": TEXT, "state_version": {"type": "integer", "minimum": 0}, "form_hash": TEXT, "answers": answers},
+        ["form_id", "state_version", "form_hash", "answers"],
+    )
+    rules = obj(
+        {
+            "source_id": {"type": "string", "enum": list(RULE_SOURCE_IDS)},
+            "query": {"type": "string", "minLength": 2, "maxLength": 200},
+        },
+        ["source_id", "query"],
+    )
+    session = root(
+        [
+            obj({"operation": literal("save"), "label": {"type": "string"}, "close": {"type": "boolean"}}, ["operation"]),
+            obj({"operation": literal("resume"), "save_id": TEXT}, ["operation", "save_id"]),
+            obj({"operation": literal("discard"), "confirm": literal(True)}, ["operation", "confirm"]),
+        ]
+    )
     return [
-        {"name": "coc_context_catalog", "description": "仅列出无剧透模组、角色或存档。玩家选择已明确时不要调用。", "parameters": catalog},
-        {"name": "coc_context_setup", "description": "仅处理 preparing lifecycle：选择模组/角色、建卡和开局。必须提供 operation。", "parameters": setup},
-        {"name": "coc_context_play", "description": "active lifecycle 的唯一游戏入口。同一玩家消息只能成功 submit/continue 一次。可选字段无内容时必须省略，不能发送 []。检定与 effect_commitments 在首次提交时确定；引擎据此锁定适用 stake 和持久效果。ready_to_resolve 后必须逐字段复制 next_call.arguments；narration block 仅可增加可选 lead_in，结果由引擎从 action_outcomes 唯一合成。", "parameters": play},
-        {"name": "coc_context_session", "description": "只处理 save、resume、discard。resume 仅能从 idle lifecycle 执行。", "parameters": session},
+        {"name": "coc_context_catalog", "description": "idle 时列出无剧透模组、角色或存档。泛化开局请求必须一次查询 modules、characters、saves；玩家明确只问某类时才查询子集。", "parameters": catalog},
+        {"name": "coc_context_setup", "description": "处理 idle/preparing 的选择、建卡与开局；严格执行 next_step。", "parameters": setup},
+        {"name": "coc_context_turn", "description": "编译和管理有限 Intent Program：compile/continue/advance/decide/revise/develop。", "parameters": turn},
+        {"name": "coc_context_resolve", "description": "只填写引擎签发的 Form v11；步骤结果、效果和叙事原子提交。", "parameters": resolve},
+        {"name": "coc_context_rules", "description": "按稳定 source_id 只读查询一项详细规则，不修改世界状态。", "parameters": rules},
+        {"name": "coc_context_session", "description": "处理 save、resume、discard；save.close=true 表示保存后关闭当前活动局。", "parameters": session},
     ]

@@ -1,5 +1,4 @@
-"""Dialogue-only compaction for volatile context frames."""
-
+"""Dialogue windowing and the single legal schema-v6 compiler phase."""
 from __future__ import annotations
 
 import json
@@ -25,16 +24,12 @@ def content_text(content: Any) -> str:
             elif item is not None:
                 parts.append(str(item))
         return "\n".join(parts)
-    if content is None:
-        return ""
-    return str(content)
+    return "" if content is None else str(content)
 
 
 def normalized_excerpt(text: str, limit: int) -> str:
     compact = _SPACE.sub(" ", text).strip()
-    if len(compact) <= limit:
-        return compact
-    return compact[: max(0, limit - 1)].rstrip() + "…"
+    return compact if len(compact) <= limit else compact[: max(0, limit - 1)].rstrip() + "…"
 
 
 @dataclass(frozen=True)
@@ -56,36 +51,25 @@ def _dialogue_rows(messages: list[dict[str, Any]] | None) -> list[tuple[int, str
         role = message.get("role")
         if role not in {"user", "assistant"}:
             continue
-        text = content_text(message.get("content")).strip()
-        if not text or text.startswith("<coc-context-frame"):
+        value = content_text(message.get("content")).strip()
+        if not value or value.startswith("<coc-context-frame"):
             continue
         if role == "user":
             turn += 1
-        if turn == 0:
-            continue
-        label = "玩家" if role == "user" else "守秘人"
-        rows.append((turn, label, text))
+        if turn:
+            rows.append((turn, "玩家" if role == "user" else "守秘人", value))
     return rows
 
 
-def dialogue_turn_count(
-    messages: list[dict[str, Any]] | None, *, incoming_text: str = ""
-) -> int:
+def dialogue_turn_count(messages: list[dict[str, Any]] | None, *, incoming_text: str = "") -> int:
     rows = _dialogue_rows(messages)
     if incoming_text and rows and rows[-1][1] == "玩家" and rows[-1][2] == incoming_text:
         rows.pop()
     return max((row[0] for row in rows), default=0)
 
 
-def latest_assistant_turn(
-    messages: list[dict[str, Any]] | None,
-) -> tuple[int, str]:
-    """Return the newest completed assistant turn from a durable transcript."""
-
-    for turn, label, text in reversed(_dialogue_rows(messages)):
-        if label == "守秘人" and text:
-            return turn, text
-    return 0, ""
+def latest_assistant_turn(messages: list[dict[str, Any]] | None) -> tuple[int, str]:
+    return next(((turn, text) for turn, label, text in reversed(_dialogue_rows(messages)) if label == "守秘人"), (0, ""))
 
 
 def build_dialogue_window(
@@ -98,81 +82,52 @@ def build_dialogue_window(
     summary_chars: int = 3_000,
     recent_chars: int = 8_000,
 ) -> DialogueWindow:
-    """Keep recent dialogue verbatim-ish and compact only older dialogue.
-
-    The complete transcript remains in Hermes' session database. This function
-    affects only the request-local volatile frame.
-    """
-
     rows = _dialogue_rows(messages)
     if incoming_text and rows and rows[-1][1] == "玩家" and rows[-1][2] == incoming_text:
         rows.pop()
-    total_turns = max((row[0] for row in rows), default=0)
+    total = max((row[0] for row in rows), default=0)
     rows = [row for row in rows if row[0] > max(0, dialogue_floor_turn)]
     committed = [row for row in rows if row[0] <= last_committed_turn]
     uncommitted = [row for row in rows if row[0] > last_committed_turn]
-
-    recent_count = max(0, recent_messages)
-    recent_committed = committed[-recent_count:] if recent_count else []
-    recent_rows = recent_committed + uncommitted
+    recent_committed = committed[-max(0, recent_messages):] if recent_messages else []
     older = committed[: len(committed) - len(recent_committed)]
-
-    summary_lines: list[str] = []
+    summary: list[str] = []
     used = 0
     for turn, label, text in reversed(older):
         line = f"- T{turn} {label}: {normalized_excerpt(text, 240)}"
         if used + len(line) + 1 > summary_chars:
             break
-        summary_lines.append(line)
+        summary.append(line)
         used += len(line) + 1
-    summary_lines.reverse()
-
-    uncommitted_lines = [
-        f"T{turn} {label}: {text.strip()}" for turn, label, text in uncommitted
-    ]
+    summary.reverse()
+    uncommitted_lines = [f"T{turn} {label}: {text}" for turn, label, text in uncommitted]
     uncommitted_size = sum(len(line) + 2 for line in uncommitted_lines)
     if uncommitted_size > recent_chars:
-        turns = sorted({turn for turn, _, _ in uncommitted})
         raise UncommittedDialogueOverflow(
-            "未提交对话无法在不丢失事实的情况下装入动态帧："
-            f"turns={turns}，需要 {uncommitted_size} 字符，可用 {recent_chars}。"
-            "先用 coc_context_play 提交本轮事实，或保存当前节点后再允许压缩这些轮次。"
+            "未提交对话无法安全装入动态帧；先用 coc_context_turn 编译当前玩家意图，或保存当前节点。"
         )
-
-    committed_lines: list[str] = []
     remaining = recent_chars - uncommitted_size
+    recent_lines: list[str] = []
     used = 0
     for turn, label, text in reversed(recent_committed):
-        line = f"T{turn} {label}: {text.strip()}"
+        line = f"T{turn} {label}: {text}"
         if used + len(line) + 2 > remaining:
             break
-        committed_lines.append(line)
+        recent_lines.append(line)
         used += len(line) + 2
-    committed_lines.reverse()
-    recent_lines = committed_lines + uncommitted_lines
-    return DialogueWindow(
-        "\n".join(summary_lines),
-        "\n\n".join(recent_lines),
-        total_turns,
-        tuple(sorted({turn for turn, _, _ in uncommitted})),
-    )
+    recent_lines.reverse()
+    recent_lines.extend(uncommitted_lines)
+    return DialogueWindow("\n".join(summary), "\n\n".join(recent_lines), total, tuple(sorted({row[0] for row in uncommitted})))
 
 
-def current_turn_tool_trace(
-    request_messages: list[dict[str, Any]] | None,
-    incoming_text: str,
-    *,
-    max_chars: int = 8_000,
-) -> str:
-    """Render tool-loop events after the current incoming user message."""
-
+def current_turn_tool_results(request_messages: list[dict[str, Any]] | None, incoming_text: str) -> list[tuple[str, dict[str, Any]]]:
     messages = request_messages or []
     boundary = -1
     for index, message in enumerate(messages):
         if message.get("role") == "user" and content_text(message.get("content")) == incoming_text:
             boundary = index
-    tail = messages[boundary + 1 :] if boundary >= 0 else []
-    call_names: dict[str, str] = {}
+    tail = messages[boundary + 1:] if boundary >= 0 else []
+    names: dict[str, str] = {}
     for message in tail:
         if message.get("role") != "assistant":
             continue
@@ -183,99 +138,104 @@ def current_turn_tool_trace(
             ident = str(call.get("call_id") or call.get("id") or "")
             name = str(function.get("name") or "") if isinstance(function, dict) else ""
             if ident and name:
-                call_names[ident] = name
-    lines: list[str] = []
+                names[ident] = name
+    results: list[tuple[str, dict[str, Any]]] = []
     for message in tail:
-        role = message.get("role")
-        if role == "tool":
-            ident = str(message.get("tool_call_id") or "")
-            name = message.get("name") or message.get("tool_name") or call_names.get(ident) or ident or "tool"
-            lines.append(f"TOOL {name}:\n{content_text(message.get('content'))}")
-        elif role == "assistant" and message.get("tool_calls"):
-            lines.append(
-                "ASSISTANT TOOL CALLS:\n"
-                + json.dumps(message["tool_calls"], ensure_ascii=False, sort_keys=True)
-            )
-        elif role == "assistant" and content_text(message.get("content")).strip():
-            lines.append(f"ASSISTANT PARTIAL:\n{content_text(message.get('content'))}")
-    trace = "\n\n".join(lines)
-    return normalized_excerpt(trace, max_chars) if trace else ""
-
-
-def current_turn_contract(request_messages: list[dict[str, Any]] | None, incoming_text: str, *, lifecycle: str = "active", missing: list[str] | None = None) -> dict[str, Any]:
-    """Return the only legal next step for the current v5 lifecycle/tool trace."""
-    messages = request_messages or []
-    boundary = -1
-    for index, message in enumerate(messages):
-        if message.get("role") == "user" and content_text(message.get("content")) == incoming_text:
-            boundary = index
-    tail = messages[boundary + 1 :] if boundary >= 0 else []
-    call_names: dict[str, str] = {}
-    for message in tail:
-        if message.get("role") != "assistant":
-            continue
-        for call in message.get("tool_calls") or []:
-            if not isinstance(call, dict):
-                continue
-            function = call.get("function") or {}
-            ident = str(call.get("call_id") or call.get("id") or "")
-            name = str(function.get("name") or "") if isinstance(function, dict) else ""
-            if ident and name:
-                call_names[ident] = name
-    tool_result: dict[str, Any] | None = None
-    tool_name = ""
-    for message in reversed(tail):
         if message.get("role") != "tool":
             continue
         try:
-            value = json.loads(content_text(message.get("content")))
+            payload = json.loads(content_text(message.get("content")))
         except json.JSONDecodeError:
             continue
-        if isinstance(value, dict):
-            tool_result = value
+        if isinstance(payload, dict):
             ident = str(message.get("tool_call_id") or "")
-            tool_name = str(message.get("name") or message.get("tool_name") or call_names.get(ident) or "")
-            break
-    if not tool_result:
+            results.append((str(message.get("name") or message.get("tool_name") or names.get(ident) or ""), payload))
+    return results
+
+
+def current_turn_contract(
+    request_messages: list[dict[str, Any]] | None,
+    incoming_text: str,
+    *,
+    lifecycle: str = "active",
+    missing: list[str] | None = None,
+) -> dict[str, Any]:
+    """Return one compiler phase; never infer a second action submission."""
+    results = current_turn_tool_results(request_messages, incoming_text)
+    if not results:
         if lifecycle == "idle":
-            return {"mode": "bootstrap", "lifecycle_state": "idle", "allowed_tools": ["coc_context_catalog", "coc_context_setup", "coc_context_session"], "instruction": "Unknown choices: catalog once. Known new-game choices: one setup operation. Named save: session resume."}
+            return {
+                "mode": "bootstrap",
+                "allowed_tools": ["coc_context_catalog", "coc_context_setup", "coc_context_session"],
+                "default_catalog_call": {
+                    "tool": "coc_context_catalog",
+                    "arguments": {"kinds": ["modules", "characters", "saves"]},
+                },
+                "instruction": "CALL_NOW: a generic request to start/play copies default_catalog_call exactly, so module, existing characters, and saves are all shown. If the player explicitly asks for only one catalog kind, query only that kind. Known module/characters -> setup once; named save -> resume once. Omit rule_options/opening unless explicitly supplied. No written plan or reconsideration.",
+            }
         if lifecycle == "preparing":
-            return {"mode": "complete_setup", "lifecycle_state": "preparing", "allowed_tools": ["coc_context_setup"], "missing": missing or [], "instruction": "Use exactly one setup operation: select, begin_character, update_character, finalize_character, or start."}
+            if missing:
+                return {"mode": "complete_setup", "allowed_tools": ["coc_context_setup", "coc_context_rules"], "missing": missing, "instruction": "CALL_NOW: submit only the missing setup choice. Query one rule source only for a missing mechanical detail. No written plan."}
+            return {
+                "mode": "start_prepared_session",
+                "allowed_tools": ["coc_context_setup"],
+                "next_call": {"tool": "coc_context_setup", "arguments": {"operation": "start"}},
+                "instruction": "CALL_NOW: if this new player message confirms the prepared selection, copy next_call exactly. If it changes a choice, make one select call instead. Do not choose an opening hook or restate defaults; the engine owns defaults.",
+            }
         return {
-            "mode": "submit_semantics", "lifecycle_state": "active",
-            "allowed_tools": ["coc_context_play", "coc_context_session"],
-            "minimal_call": {"tool": "coc_context_play", "arguments": {"operation": "submit", "actions": ["<player-declared actions>"]}},
-            "optional_nonempty_fields": ["checks", "events", "rules_needed", "effect_commitments"],
-            "decision_budget": "NO VISIBLE DELIBERATION: one silent final mapping, then one submit",
-            "decision_card": ["Actions: copy each declared intent once; the declared method is final, ignore alternative methods and never append a next action", "Checks: only a guide/state/rules-supported uncertainty; otherwise deterministic no-additional-information. Freeze one direct ability, concrete basis, purpose and stakes", "State: bind every durable effect, including any local reposition; omit unused optional fields and submit once"],
-            "instruction": "Call coc_context_play immediately without a prose preface. Do not explain this card, compare alternatives, inspect inventory for a different method, restate schema/state, draft multiple JSON objects, or write Wait/Actually/reconsider. A check result answers only action.intent and purpose: opening something never means the PC crosses it, discovering never means acquiring, and arriving never means entering unless the player's declared intent explicitly includes that next action. State outcomes as natural in-world facts; never quote these contract slogans in player prose. Any scene-internal movement must have a matching whereabouts_change/repositioned commitment. A check is legal only when its boundary is supported by loaded guide/state/rules or is the direct mechanical result; otherwise use deterministic no-additional-information, and never invent a clue or fact. The declared method fixes one ability. difficulty_reason names a concrete resistance and its difficulty mapping, never merely 'typical/common challenge'. modifier_reason exists exactly with bonus/penalty. Never roll for tension or obvious facts, precommit travel results, or invent events. Omit unused checks/events/rules_needed/effect_commitments instead of sending []. Never send state fields, participants, gate scope, answers, or resolution. One player message permits one submit.",
+            "mode": "compile_intent",
+            "allowed_tools": ["coc_context_turn", "coc_context_rules", "coc_context_session"],
+            "required_operation": "compile",
+            "reasoning_policy": "Exactly one short sentence containing only the number of programs and whether the player explicitly supplied a branch. Never inspect whether a skill is trained or missing; never calculate or mention a base/target value. Do not mention guide details, candidate skills, gate membership, Form fields, or inactive outcomes.",
+            "instruction": "COMPILE_NOW: call once. PROGRAM_ROOT_EXACT={character,entry_step_id,steps}; kind/intent/source_fragment/mechanics/transitions belong only inside steps[]. Emit one program per named PC. A player-named ability maps directly to one ability_check; the engine privately resolves all values. A plain observation, conversation, request, threat, or other action with no named ability is deterministic and receives its ordinary immediate feedback or refusal; do not invent a skill check for it. Conditional follow-ups inherit only their own source_fragment, so do not attach an unspoken skill. Generic failure also covers fumble: omit the fumble transition unless the player explicitly gave it a different branch. Never predict a gate, enumerate skills, inspect files, prewrite outcomes, or rehearse branches.",
         }
-    if not tool_result.get("ok"):
-        if tool_result.get("next_step") == "wait_for_player":
-            return {"mode": "wait_for_player", "allowed_tools": [], "tool_calls_allowed": False, "next_step": "wait_for_player", "instruction": "This player message already owns one structured submission. Do not repair, retry, or call another CoC tool. Wait for a new player message."}
-        contract = {"mode": "repair_tool_call", "allowed_tools": [tool_name] if tool_name else [], "error": tool_result.get("error", "unknown tool error")}
-        if tool_result.get("repair"):
-            contract["repair"] = tool_result["repair"]
-            contract["instruction"] = "Make exactly one corrected call from repair.arguments. The repair retains submitted outcomes/effects and restores engine-locked results; only replace explicit placeholders or the field named by the error. Do not reconsider submit, inspect files, reread skills, or reconstruct schema."
-        else:
-            contract["instruction"] = "Correct only the named structural error once. Do not invent an event or other optional field, inspect files, reread skills, or reconstruct schema."
-        return contract
-    result = tool_result.get("result") or {}
+
+    tool_name, payload = results[-1]
+    if payload.get("action") == "block":
+        return {"mode": "wait_for_player", "allowed_tools": [], "tool_calls_allowed": False, "instruction": "Stop; do not repair or retry."}
+    if not payload.get("ok"):
+        if payload.get("next_step") == "wait_for_player":
+            return {"mode": "wait_for_player", "allowed_tools": [], "tool_calls_allowed": False, "error": payload.get("error"), "diagnostic_id": payload.get("diagnostic_id"), "instruction": "Report only the public error and diagnostic ID."}
+        return {"mode": "repair_tool_call", "allowed_tools": [tool_name] if tool_name else [], "error_path": payload.get("error_path"), "repair": payload.get("repair"), "instruction": "Make one same-tool structural repair at error_path; do not reconsider story semantics."}
+
+    result = payload.get("result") or {}
     if tool_name == "coc_context_catalog":
-        return {"mode": "show_catalog", "allowed_tools": [], "tool_calls_allowed": False, "instruction": "Present this catalog once and ask for the missing choice. Use exact character names; do not scan files.", "catalog": result}
+        return {"mode": "show_catalog", "allowed_tools": [], "tool_calls_allowed": False, "delivery_text": result.get("delivery_text", ""), "instruction": "DELIVER_NOW: output delivery_text verbatim and stop. An exact displayed module title is a valid setup reference, so the next turn copies the player's title directly without reconstructing another ID."}
     if tool_name == "coc_context_setup":
         if result.get("next_step") == "narrate_opening":
-            return {"mode": "narrate_opening", "allowed_tools": [], "tool_calls_allowed": False, "instruction": "Narrate only the narration-safe player-readable entry section, name every PC explicitly, then ask each named PC what they do. Never use 你、你们、两位 for PCs. Do not call setup or play."}
-        return {"mode": result.get("next_step", "complete_setup"), "allowed_tools": ["coc_context_setup"], "instruction": "Continue with exactly one setup operation or ask only for missing player input.", "missing": result.get("missing", [])}
+            return {
+                "mode": "narrate_opening",
+                "allowed_tools": [],
+                "tool_calls_allowed": False,
+                "opening": result.get("opening", {}),
+                "instruction": "DELIVER_NOW: first state the exact public premise and every named PC motive from opening, then narrate only the player-readable entry scene. End with exactly '<角色名自然连接>接下来想怎么做？' (for example '小明和小红接下来想怎么做？'). Do not add any other closing question. Use exact PC names and never second-person PC pronouns outside quoted dialogue; never self-correct inside the prose.",
+            }
+        missing_after = result.get("missing", [])
+        if missing_after:
+            return {"mode": "complete_setup", "allowed_tools": [], "tool_calls_allowed": False, "missing": missing_after, "instruction": "DELIVER_NOW: ask only for the returned missing choice and wait."}
+        return {
+            "mode": "confirm_prepared_setup",
+            "allowed_tools": [],
+            "tool_calls_allowed": False,
+            "instruction": "DELIVER_NOW: state the selected module and exact character names, then ask only ‘确认以默认无剧透开场开始吗？’ and wait. The next confirmation starts immediately with the engine default; do not mention choosing hooks, rule options, or any additional setup step.",
+        }
     if tool_name == "coc_context_session":
-        if result.get("next_step") == "narrate_resume":
-            return {"mode": "narrate_resume", "allowed_tools": [], "tool_calls_allowed": False, "instruction": "Briefly restore only the narration-safe situation using every exact PC name, then ask the named PCs for actions. Never use 你、你们、两位 for PCs. Do not call setup."}
-        return {"mode": result.get("next_step", "session_complete"), "allowed_tools": [], "tool_calls_allowed": False, "instruction": "Report the session operation without advancing the story.", "session_result": result}
+        return {"mode": result.get("next_step", "session_complete"), "allowed_tools": [], "tool_calls_allowed": False, "session_result": result, "instruction": "Report the returned session state without another tool."}
+    if tool_name == "coc_context_rules":
+        allowed = ["coc_context_setup"] if result.get("lifecycle_state") == "preparing" else ["coc_context_turn", "coc_context_session"]
+        return {"mode": "use_rule_once", "allowed_tools": allowed, "rule_lookup": result, "instruction": "Use this excerpt once, then make the one lifecycle-legal call."}
+
     status = result.get("status")
-    if status == "waiting_for":
-        return {"mode": "collect_actions", "allowed_tools": [], "tool_calls_allowed": False, "required_operation": "continue", "gate_id": result.get("gate_id"), "instruction": "Ask only waiting_for characters, then stop. A later real player message may copy next_call and fill only its actions array.", "waiting_for": result.get("waiting_for", []), "next_call": result.get("next_call", {})}
+    if status == "collecting_actions":
+        return {"mode": "collect_programs", "allowed_tools": [], "tool_calls_allowed": False, "next_call": result.get("next_call", {}), "instruction": "Ask only programs_required_for and wait for a later player message."}
+    if status == "awaiting_check_decision":
+        return {"mode": "ask_check_decision", "allowed_tools": [], "tool_calls_allowed": False, "delivery_text": result.get("delivery_text", ""), "next_call": result.get("next_call", {}), "instruction": "Present only delivery_text and wait; do not choose or narrate the result."}
     if status == "ready_to_resolve":
-        return {"mode": "fill_resolution_form", "allowed_tools": ["coc_context_play"], "required_operation": "resolve", "gate_id": result.get("gate_id"), "decision_budget": "copy one form immediately; no semantic review", "instruction": "Call coc_context_play immediately without assistant prose or internal recap. Copy next_call.arguments exactly, replace only explicit placeholders with the result already decided before submit, and fill each required_effect_slot once. A no-additional-information decision stays that decision; do not reread the guide to seek another result. Do not revisit actions, checks, basis, difficulty, stakes, state, schema, or prior calls. Keep narration scope/characters; add lead_in only for non-persistent sensory or action transition, omit it when empty, and never repeat action_outcomes there. One ready form permits one resolve.", "next_call": result.get("next_call", {}), "destinations": result.get("destinations", []), "rules_loaded": result.get("rules_loaded", []), "checks": result.get("checks", {})}
+        return {"mode": "fill_form_v11", "allowed_tools": ["coc_context_resolve"], "next_call": result.get("next_call", {}), "reasoning_policy": "Exactly one short sentence: fill the issued Form v11. Do not discuss the action, NPC response, alternatives, state fields, effects, references, dice, stakes, guide facts, or narration before calling.", "instruction": "WRITE_FORM_NOW: fill each signed step_outcome once, keep narration as the issued outcome_ref order, and call resolve. Put shared environment and immediate NPC response in the relevant outcome; there is no free prose field. Structural references may use only exact IDs in allowed_reference_ids; never invent a reference. A newly revealed fact may omit subject_refs or use already allowed character/scene refs. No schema recap, candidate list, dice/stake recalculation, outcome rehearsal, or file inspection. Every outcome is player-visible: include only observable results or information this step lawfully reveals, never hidden causal explanations."}
+    if status == "continuation_ready":
+        return {"mode": "advance_compiled_program", "allowed_tools": ["coc_context_turn"], "next_call": result.get("next_call", {}), "instruction": "Copy the signed advance call exactly; do not expose buffered narration."}
     if status == "resolved":
-        return {"mode": "narrate_committed", "allowed_tools": [], "tool_calls_allowed": False, "instruction": "Copy delivery_text verbatim as the entire response. resolved is an authoritative terminal state: do not verify its legitimacy, reconsider the engine, call any tool, add a preface, summarize, or create more story text. The delivery guard independently enforces the same committed text when installed.", "delivery_text": result.get("delivery_text", "")}
-    return {"mode": "stop", "allowed_tools": [], "tool_calls_allowed": False, "instruction": "Do not infer a new call from older traces."}
+        return {"mode": "deliver_committed", "allowed_tools": [], "tool_calls_allowed": False, "delivery_text": result.get("delivery_text", ""), "instruction": "DELIVER_NOW: output delivery_text verbatim. Zero analysis, zero tool calls, then stop."}
+    if status in {"program_cancelled", "program_revised", "program_replaced"}:
+        return {"mode": "wait_for_player", "allowed_tools": [], "tool_calls_allowed": False, "instruction": "Briefly report the program change and wait."}
+    return {"mode": "stop", "allowed_tools": [], "tool_calls_allowed": False, "instruction": "Do not infer a call from older traces."}

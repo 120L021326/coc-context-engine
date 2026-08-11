@@ -1,334 +1,243 @@
-# CoC Context Engine for Hermes
+# CoC Context Engine
 
-<p align="center">
-  <strong>为长篇、多角色、强状态的 CoC 跑团构建可控上下文。</strong><br>
-  A bounded-context and structured-narrative engine for long-running Call of Cthulhu games on Hermes.
-</p>
+> A compiler-style TRPG context runtime for Hermes — turn open-ended player language into finite intent programs, execute only the active branch, and commit mechanics, state, history, and narration atomically.
 
-<p align="center">
-  <a href="https://github.com/120L021326/coc-context-engine/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/120L021326/coc-context-engine/actions/workflows/ci.yml/badge.svg"></a>
-  <img alt="Python" src="https://img.shields.io/badge/Python-3.10--3.12-3776AB?logo=python&logoColor=white">
-  <img alt="coc_frame" src="https://img.shields.io/badge/coc__frame-5.2.0-6f42c1">
-  <img alt="Status" src="https://img.shields.io/badge/status-experimental-orange">
-  <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-CC%20BY--NC%204.0-lightgrey"></a>
-</p>
+[![CI](https://github.com/120L021326/coc-context-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/120L021326/coc-context-engine/actions/workflows/ci.yml)
+![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)
+![Plugin](https://img.shields.io/badge/coc__frame-6.0.0-6C5CE7)
+![Status](https://img.shields.io/badge/status-experimental-orange)
+[![License](https://img.shields.io/badge/license-CC%20BY--NC%204.0-lightgrey.svg)](LICENSE)
 
-<p align="center"><a href="#中文">中文</a> · <a href="#english">English</a></p>
+[中文](#中文) · [English](#english)
 
 ---
 
-<a id="中文"></a>
-
 ## 中文
 
-### 为什么需要上下文引擎？
+### 为什么做这个项目
 
-CoC 跑团包含大量模组文本、复杂规则、角色状态、调查线索、分头行动和长期对话。把全部内容永久塞进同一对话，会逐渐带来剧情遗忘、人物串线、规则重复加载和自动压缩误伤关键资料等问题。
+CoC 跑团会同时积累大量模组文本、角色状态、规则、线索、关系、分头场景和对话历史。把这些内容永久塞进同一个模型会话，会让上下文越来越长，也容易出现位置矛盾、遗忘行动、重复掷骰和隐藏信息泄露。
 
-`coc_frame 5.2.0` 不把模型当成数据库。它在每次 API 请求前重新组装一个有明确边界的上下文包：
-
-- 稳定前缀：主持人格、工具契约、完整字段字典、核心检定与技能表；
-- 场景路由：当前角色所在场景、旅行目的地和结构化选择的规则包；
-- 易变后缀：完整世界快照、当前行动门、相关事件、有界对话和本轮玩家输入。
-
-旧场景在无人停留后退出当前 route，但已提交事实进入结构化状态与追加式事件账本。模型负责剧情语义；引擎只负责机械确定性、同步和状态一致性。
-
-> 这是一个用于探索有限上下文组装、结构化世界状态和结构化剧情叙事的实验项目，不是已经定型的通用跑团产品。
-
-### 核心能力
-
-- **四个高层工具**：只公开 `catalog | setup | play | session`，不让模型直接编辑 JSON。
-- **完整 lifecycle**：覆盖目录查询、选模组、建卡、开局、游玩、保存关闭、恢复和放弃。
-- **单一世界快照**：位置、事实、角色认知、关系、剧情线、物品、机械状态、行动资格和时钟各有唯一字段。
-- **多角色统一行动门**：一个角色是角色集合大小为 1 的特例；战斗、追逐和倒计时等待所有可行动 PC。
-- **分头行动与全局时间线**：不同场景保持感知隔离；全局计时中每个可行动 PC 共享同一 tick。
-- **场景级 guide 路由**：只加载当前情景需要的完整场景和规则，不通过玩家文本关键词裁定剧情。
-- **冻结骰点与专属表单**：技能、难度、依据、stakes 和骰点在首次提交后冻结，不允许重掷或反向改写。
-- **有界裁定**：明显事实不掷骰；信息检定只能交付当前 guide/状态已支持的结果边界，模型不能为了让行动“值得检定”而补造线索。
-- **原子意图边界**：只结算玩家明确声明的动作；开门不自动进入、发现不自动取得，位置变化必须与结构化状态同步。
-- **原子叙事交付**：outcomes、effects、叙事分组和 `delivery_text` 在同一事务提交；最终结果只出现一次。
-- **追加式事件账本**：`events.jsonl` 保存不可修改的裁定、因果和效果，当前快照不会无限膨胀。
-- **缓存友好**：稳定资料位于前缀，频繁变化的对话和状态位于后端，提高提示缓存命中率。
-
-### 架构
+本项目探索一种不同的边界：模型负责理解自然语言和剧情裁定，引擎负责控制流、机械确定性和状态一致性。玩家仍可自由表达，不需要学习命令语言；模型把一条消息编译成有限 Intent IR，引擎只执行当前可达分支。
 
 ```mermaid
 flowchart LR
-    U["玩家消息"] --> H["Hermes Agent"]
-    H --> T["4 个 CoC 工具"]
-    T --> S["schema v5 世界快照"]
-    T --> E["追加式事件账本"]
-    S --> A["coc_frame 组装器"]
-    E --> A
-    G["当前场景 guides"] --> A
-    R["按需规则包"] --> A
-    D["有界对话"] --> A
-    A --> P["canonical → route → volatile"]
-    P --> M["模型裁定"]
-    M --> T
-    T --> X["原子 delivery_text"]
-    X --> U
+    A["玩家自然语言"] --> B["模型编译 Intent IR"]
+    B --> C["静态校验：DAG、授权、引用、上限"]
+    C --> D["惰性执行当前分支"]
+    D --> E{"安全边界？"}
+    E -- "需要同步/决策/上下文" --> F["行动门或 continuation"]
+    E -- "可原子结算" --> G["Resolution Form v11"]
+    F --> D
+    G --> H["状态 + 事件 + 叙事事务"]
+    H --> I["确定性交付给玩家"]
 ```
 
-典型玩家行动只需要一次 `submit` 和一次 `resolve`。旅行到尚未加载的目标场景时，第一次调用登记目标并加载 guide，第二次才由模型结合目标事实裁定抵达、受阻或仍在途中。
+### 核心能力
 
-### 安装前提
+- **开放自然语言，有限控制流**：顺序、条件、旅行、暂停和终止进入 DAG；具体行动仍是开放文本。
+- **惰性分支**：`如果失败就威胁` 只有在前一步失败时激活，未选择分支不掷骰、不产生事实。
+- **统一多角色行动门**：战斗、追逐和倒计时等待所有玩家控制且可行动的 PC；单角色是同一机制的集合大小为 1。
+- **跨场景并行**：互不重叠的局部门可以并行；全局计时启动时无损合并，冻结骰点不会重掷。
+- **完整 lifecycle**：`idle → preparing → active` 覆盖选模组、建卡、开局、保存、关闭、恢复和放弃。
+- **CoC 7e 适配器**：能力/对抗检定、奖惩骰、幸运、孤注一掷、SAN、疯狂、成长、战斗与追逐。
+- **有限上下文组装**：稳定前缀放字段字典和规则核心；Route 只放当前/目的地场景、相关角色和规则；Volatile 只放游标、门、表单与唯一下一调用。
+- **原子叙事**：Form v11 同时提交步骤结果、持久效果和连续场景叙事；delivery guard 只交付已提交文本。
+- **事件账本**：当前快照放现在，`events.jsonl` 追加记录因果、骰点和已交付正文。
+- **私有内容隔离**：商业模组、规则正文、角色和存档默认不进入 Git。
 
-- Windows 10/11，或 WSL/Linux；
-- Python 3.10–3.12；
-- 已安装并可运行的 [Hermes Agent](https://github.com/NousResearch/hermes-agent)；
-- Git；
-- 用户自行拥有并导入的模组材料。仓库不包含商业模组、受版权保护的规则书或个人存档。
+### 六个公开工具
 
-### Windows 安装
+| 工具 | 唯一职责 |
+|---|---|
+| `coc_context_catalog` | 列出无剧透模组、角色和存档 |
+| `coc_context_setup` | 选择资料、建卡与开局 |
+| `coc_context_turn` | `compile / continue / advance / decide / revise / develop` |
+| `coc_context_resolve` | 只填写引擎签发的 Form v11 |
+| `coc_context_rules` | 按稳定 `source_id` 有界只读查询规则 |
+| `coc_context_session` | 保存、关闭、恢复和放弃 |
+
+所有工具根 Schema 都是严格 JSON object，阶段互斥。模型不直接编辑 `context_state.json`，也不自行预测行动门或分支。
+
+### Intent IR 示例
+
+玩家说：`小明使用话术向男人套话，如果失败威胁男人。`
+
+```json
+{
+  "operation": "compile",
+  "programs": [{
+    "character": "小明",
+    "entry_step_id": "talk",
+    "steps": [
+      {
+        "step_id": "talk",
+        "kind": "act",
+        "intent": "使用话术向该男子套取信息",
+        "source_fragment": "小明使用话术向男人套话",
+        "mechanics": {
+          "kind": "ability_check",
+          "ability_ref": {"kind": "skill", "id": "fast_talk"}
+        },
+        "transitions": {
+          "success": {"kind": "end"},
+          "failure": {"kind": "step", "step_id": "threaten"}
+        },
+        "failure_policy": "accept_and_branch"
+      },
+      {
+        "step_id": "threaten",
+        "kind": "act",
+        "intent": "威胁该男子交代信息",
+        "source_fragment": "如果失败威胁男人",
+        "mechanics": {"kind": "deterministic"},
+        "transitions": {"completed": {"kind": "end"}}
+      }
+    ]
+  }]
+}
+```
+
+普通显式能力检定只需要技能引用。引擎固定补齐 `1d100`、普通难度、以
+`step.intent` 为唯一检定目的、标准成长语境以及通用成功/失败边界；只有当前规则或
+已加载事实明确要求更高难度时，IR 才额外填写 `difficulty`。
+
+成功时只执行 `talk`；失败时引擎接受冻结失败并激活 `threaten`。引擎不靠“威胁”等字符串理解剧情，控制流来自模型编译出的、带玩家原文授权的 IR。
+
+### 安装
+
+前置条件：Python 3.10+、Hermes Agent 源码安装、一个可用模型 Provider。建议为跑团建立独立 Hermes profile，使日常任务不加载 CoC 上下文。
+
+#### Windows PowerShell
 
 ```powershell
 git clone https://github.com/120L021326/coc-context-engine.git
 Set-Location coc-context-engine
 python -m pip install -r requirements.txt
-
-# 先查看将要部署的路径，再执行安装
-.\scripts\install-hermes.ps1 -DryRun
-.\scripts\install-hermes.ps1
-
-hermes plugins enable coc-delivery-guard
-python coc\scripts\doctor.py
+./scripts/install-hermes.ps1 `
+  -HermesHome "$env:LOCALAPPDATA\hermes" `
+  -ProfileHome "$env:LOCALAPPDATA\hermes\profiles\coc"
+python coc/scripts/doctor.py
+python coc/scripts/check_context_contracts.py
 ```
 
-脚本默认寻找 `%LOCALAPPDATA%\hermes\hermes-agent`。自定义 Hermes 目录时使用：
+先用 `-DryRun` 查看复制目标。安装器会备份已有同名插件，但不会改写用户的 `config.yaml`。
 
-```powershell
-.\scripts\install-hermes.ps1 -HermesHome "D:\path\to\hermes"
-```
-
-### WSL / Linux 安装
+#### WSL / Linux
 
 ```bash
 git clone https://github.com/120L021326/coc-context-engine.git
 cd coc-context-engine
 python3 -m pip install -r requirements.txt
-
-bash scripts/install-hermes.sh --dry-run
-bash scripts/install-hermes.sh
-
-hermes plugins enable coc-delivery-guard
+./scripts/install-hermes.sh \
+  --hermes-home "$HOME/.hermes" \
+  --profile-home "$HOME/.hermes/profiles/coc"
 python3 coc/scripts/doctor.py
+python3 coc/scripts/check_context_contracts.py
 ```
 
-脚本默认寻找 `${HERMES_HOME:-$HOME/.hermes}/hermes-agent`。自定义目录时使用：
-
-```bash
-bash scripts/install-hermes.sh --hermes-home /path/to/hermes
-```
-
-两个安装脚本都会校验路径、备份已有插件并创建被 `.gitignore` 排除的运行目录，但**不会修改用户的 `config.yaml`**。
-
-### Hermes 配置
-
-把 [`examples/hermes-config-coc-frame.yaml`](examples/hermes-config-coc-frame.yaml) 合并到当前 Hermes profile。关键配置如下：
+把 [`examples/hermes-config-coc-frame.yaml`](examples/hermes-config-coc-frame.yaml) 合并到独立 CoC profile。关键设置是：
 
 ```yaml
 agent:
-  max_turns: 30
   reasoning_effort: low
-
+  max_turns: 30
+  coding_context: off
+  disabled_toolsets: [kanban]
+platform_toolsets:
+  cli: [context_engine, no_mcp]
+memory:
+  memory_enabled: false
+  user_profile_enabled: false
 code_execution:
   max_tool_calls: 30
-
 context:
   engine: coc_frame
-
 compression:
   enabled: false
-
-plugins:
-  enabled:
-    - coc-delivery-guard
 ```
 
-Context Engine 不会自动激活，必须显式设置 `context.engine: coc_frame`。随后从仓库根目录启动 Hermes；也可以设置：
+`platform_toolsets.cli` 的专用 allowlist 很重要：它让该 profile 只向模型暴露六个上下文工具，不注入终端、文件搜索、通用 Skills 或 MCP 工具。`coding_context: off` 防止因为工作目录恰好是 Git 仓库而切换成编码代理。安装器在显式传入 `ProfileHome` 时还会备份并同步当前 CoC `SOUL.md`；它仍不会修改 `config.yaml`。
 
-```powershell
-$env:COC_ROOT = (Resolve-Path .\coc).Path
-```
+升级 Hermes 通常不会删除 profile 或配置，但源码目录内手工放置的插件可能被覆盖。重新运行安装脚本即可；它会为被替换插件创建时间戳备份。
 
-```bash
-export COC_ROOT="$(pwd)/coc"
-```
+### 内容目录
 
-修改配置或插件后重启 Hermes。开始测试时可输入“我想玩跑团”，确认 Agent 只调用一次 `coc_context_catalog`。
+- `coc/mod/`：合法持有的模组原文件，仅作为私有输入。
+- `coc/rules/`：合法持有的规则书原文件，仅作为私有输入。
+- `coc/build/guides/`：预处理后的场景 guide 和 manifest。
+- `coc/build/rules/`：按章节拆分、带页码的受控规则源。
+- `coc/saves/characters/`：canonical `character.json` 与派生 `core.md`。
+- `coc/saves/sessions/`：结构化存档。
+- `skills/`：运行、Keeper、导入与工作区职责说明。
 
-### 导入模组
-
-把合法持有的 PDF 放入 `coc/mod/<模组名>/`，然后运行：
-
-```bash
-python coc/scripts/extract_module.py "<模组名>"
-```
-
-之后使用 [`coc-module-import`](skills/coc-module-import/SKILL.md) 的流程生成：
-
-```text
-coc/build/guides/<模组名>/
-├── manifest.json
-├── 00-总览.md
-├── 01-开场.md
-├── 02-场景.md
-└── 附录-角色与怪物.md
-```
-
-`manifest.json` 必须提供无剧透简介和真实存在的 `entry_scene`。场景 guide 记录地点事实、条件内容、稳定实体 ID 和关联场景，但不建立机器剧情门禁；能否移动、开门或使用物品始终由 Keeper 结合当前状态裁定。
-
-### 四工具速览
-
-| 工具 | 用途 |
-|---|---|
-| `coc_context_catalog` | 查询无剧透模组、角色和存档目录 |
-| `coc_context_setup` | 选择资料、创建角色并开始游戏 |
-| `coc_context_play` | 提交行动、冻结检定、处理行动门并原子结算 |
-| `coc_context_session` | 保存、恢复或明确放弃当前游戏 |
-
-完整 JSON Schema 可在 [`examples/context-tools.schema.json`](examples/context-tools.schema.json) 查看；所有 operation 示例位于 [`examples/context-tool-calls.json`](examples/context-tool-calls.json)。
+这些运行内容由 `.gitignore` 隔离。不要提交受版权保护的 PDF、完整提取文本或个人存档。
 
 ### 开发与验证
 
 ```bash
-python coc/scripts/check_context_contracts.py
 python -m unittest discover -s tests -v
+python coc/scripts/check_context_contracts.py
 python coc/scripts/doctor.py
+python -m compileall -q plugins coc/scripts
 ```
 
-更新唯一 Schema 源后，使用以下命令确定性刷新快照：
+CI 还会检查六工具 Schema、当前版本、examples 运行时、引用完整性、Skill 校验和旧协议回流。
 
-```bash
-python coc/scripts/check_context_contracts.py --write
-```
+### 扩展其他规则系统
 
-CI 在 Windows 和 Ubuntu、Python 3.10 与 3.12 上验证工具 Schema、examples、字段字典、版本一致性、真实工具冒烟流程和单元测试。
+`trpg_kernel` 只拥有 DAG、执行游标、门、事务、账本和交付。新系统适配器需要定义 mechanic Schema、结果域、冻结方式和系统状态效果；不应把自然语言剧情判断搬进内核。当前公开工具仍以 `coc_` 命名，因此其他系统适配器属于路线图，而非已经稳定的公共 API。
 
-### 当前边界
+### 当前限制
 
-- 不实现 QQ 成员与角色的一一绑定；群组输入按明确角色名处理。
-- 引擎不使用自然语言关键词决定剧情结果，也不能证明任意自由文本的文学语义正确；剧情裁定仍由模型负责。
-- 引擎可以硬限制工具调用、骰点和状态事务，但不能保证不同模型供应商生成的内部 reasoning 长度；建议使用 `reasoning_effort: low`，并以真实 trace 评估所选模型。
-- 普通 Markdown guide 仍需要可靠的预处理质量和清晰的玩家可读/守秘人信息边界。
-- `coc_delivery_guard` 是原子交付的 Hermes 侧保护；缺失时工具仍返回完整 `delivery_text`，但无法在宿主层强制替换模型输出。
-
-欢迎通过 Issues 提交可复现的工具调用 trace、Schema 冲突或跨场景状态问题。请勿上传版权模组正文、个人 API key 或实际玩家隐私数据。
-
-本项目采用 [CC BY-NC 4.0](LICENSE) 许可。
+- 这是实验性上下文工程，不是已定型的通用跑团产品。
+- 自然语言到 IR 仍由模型完成；Schema 和 Skills 能约束结构，不能形式化证明所有剧情裁定正确。
+- 普通 Markdown guide 的语义边界仍依赖 Keeper 模型遵守；最终输出通过原子提交防止未提交状态漂移。
+- 暂不实现 QQ 成员与角色身份绑定，也不自动超时或替玩家代打。
 
 ---
 
-<a id="english"></a>
-
 ## English
 
-### Why a context engine?
+### What it is
 
-Long-running CoC games combine large scenario texts, dense rules, character state, clues, split parties, and an ever-growing conversation. Keeping all of that in one permanent prompt eventually causes forgotten facts, leaked knowledge between characters, duplicate rule loading, and destructive dialogue compression.
+CoC Context Engine is an experimental compiler-style runtime for long-form TRPG sessions on Hermes. It keeps open-ended player language at the table while compiling sequencing and conditions into finite Intent Programs. The model owns story semantics; the engine owns control flow, frozen mechanics, synchronization, transactions, and delivery.
 
-`coc_frame 5.2.0` rebuilds a bounded request package before every model call:
+Key properties:
 
-- **Canonical prefix:** Keeper behavior, tool contract, complete field dictionary, core checks, and skills;
-- **Route:** active scene guides, pending destinations, and structurally selected rules;
-- **Volatile suffix:** the complete current snapshot, action gate, relevant events, bounded dialogue, and current player message.
+- finite, acyclic per-character programs with source authorization;
+- lazy branches — inactive paths never roll or narrate;
+- shared global gates for combat, chases, and countdowns;
+- independent local gates for non-overlapping split scenes;
+- complete `idle | preparing | active` lifecycle;
+- CoC 7e checks, opposed rolls, SAN, insanity, development, Luck, and pushed rolls;
+- routed context rather than a permanently growing prompt;
+- atomic Form v11 state-and-narration commits;
+- append-only event history and crash-safe delivery buffers;
+- private-by-default commercial content and saves.
 
-The model owns narrative semantics. The engine owns deterministic mechanics, synchronization, atomic state updates, and context selection.
-
-> This repository is an experimental context-engineering project, not a finished general-purpose virtual tabletop product.
-
-### Highlights
-
-- Four high-level tools instead of direct JSON editing;
-- A complete new-game, character-creation, play, save, close, resume, and discard lifecycle;
-- One unambiguous field for each category of world state;
-- The same action-gate model for one or many characters;
-- Global combat/chase/countdown ticks across split scenes;
-- Scene-level guide routing without narrative keyword matching;
-- Frozen rolls, declared difficulty, structured adjudication basis, and predeclared stakes;
-- Bounded adjudication: obvious facts do not roll, and information checks cannot manufacture facts beyond the loaded guide/state;
-- Atomic intent boundaries: opening is not entering, discovery is not acquisition, and spatial narration must match structured state;
-- Atomic outcomes, effects, narration grouping, and final delivery;
-- An append-only event ledger plus a bounded current snapshot;
-- A cache-friendly stable prefix and volatile suffix.
-
-### Install on Windows
-
-```powershell
-git clone https://github.com/120L021326/coc-context-engine.git
-Set-Location coc-context-engine
-python -m pip install -r requirements.txt
-.\scripts\install-hermes.ps1 -DryRun
-.\scripts\install-hermes.ps1
-hermes plugins enable coc-delivery-guard
-python coc\scripts\doctor.py
-```
-
-The script detects `%LOCALAPPDATA%\hermes\hermes-agent`. Pass `-HermesHome` for a custom checkout.
-
-### Install on WSL / Linux
+### Quick start
 
 ```bash
 git clone https://github.com/120L021326/coc-context-engine.git
 cd coc-context-engine
-python3 -m pip install -r requirements.txt
-bash scripts/install-hermes.sh --dry-run
-bash scripts/install-hermes.sh
-hermes plugins enable coc-delivery-guard
-python3 coc/scripts/doctor.py
-```
-
-The script detects `${HERMES_HOME:-$HOME/.hermes}/hermes-agent`. Pass `--hermes-home` for a custom checkout. Both installers back up existing plugin directories and never rewrite `config.yaml`.
-
-### Configure Hermes
-
-Merge [`examples/hermes-config-coc-frame.yaml`](examples/hermes-config-coc-frame.yaml) into the active Hermes profile. At minimum:
-
-```yaml
-agent:
-  max_turns: 30
-  reasoning_effort: low
-code_execution:
-  max_tool_calls: 30
-context:
-  engine: coc_frame
-compression:
-  enabled: false
-plugins:
-  enabled:
-    - coc-delivery-guard
-```
-
-Run Hermes from the repository root, or point `COC_ROOT` to the repository's `coc` directory. Restart Hermes after plugin or configuration changes.
-
-### Bring your own scenario
-
-Copyrighted scenario books, commercial rules, personal saves, and player data are intentionally excluded. Put legally owned source files under `coc/mod/<module>/`, extract them with `coc/scripts/extract_module.py`, and follow the [`coc-module-import`](skills/coc-module-import/SKILL.md) workflow to create scene guides and a spoiler-free `manifest.json`.
-
-### Tool surface
-
-| Tool | Responsibility |
-|---|---|
-| `coc_context_catalog` | List spoiler-free modules, characters, and saves |
-| `coc_context_setup` | Select resources, create characters, and start a game |
-| `coc_context_play` | Submit actions, freeze checks, coordinate gates, and resolve atomically |
-| `coc_context_session` | Save, resume, or discard a session |
-
-See the generated [tool schemas](examples/context-tools.schema.json), [operation examples](examples/context-tool-calls.json), and the detailed [context-engine design](docs/上下文工程说明.md).
-
-### Development
-
-```bash
-python coc/scripts/check_context_contracts.py
-python -m unittest discover -s tests -v
+python -m pip install -r requirements.txt
 python coc/scripts/doctor.py
+python coc/scripts/check_context_contracts.py
 ```
 
-CI runs on Windows and Ubuntu with Python 3.10 and 3.12. It verifies public schemas, examples, field documentation, version alignment, a real temporary runtime flow, and the complete test suite.
+Install into a Hermes source checkout with `scripts/install-hermes.ps1` on Windows or `scripts/install-hermes.sh` on Linux/WSL, pass the dedicated CoC profile directory to install the current `SOUL.md`, then merge the example profile config. The recommended `platform_toolsets.cli: [context_engine, no_mcp]` allowlist exposes only the six compiler-runtime tools; `agent.coding_context: off` prevents repository cwd detection from injecting the generic coding-agent prompt. The installer backs up existing plugin/SOUL files and never rewrites user YAML.
 
-The engine can hard-limit tool calls, rolls, and state transactions, but it cannot guarantee the amount of internal reasoning generated by every model provider. Use `reasoning_effort: low` and evaluate the selected model with real traces.
+### Architecture contract
 
-Reproducible traces and structural bug reports are welcome. Do not attach copyrighted scenario text, API keys, or player private data.
+The six tools are phase-specific: catalog, setup, turn compilation/management, Form v11 resolution, bounded rules lookup, and session persistence. `context_state.json` uses schema v6 and is never directly model-writable. `intent_ir_version=1` and `resolution_form_version=11` are independently versioned contracts.
 
-Licensed under [CC BY-NC 4.0](LICENSE).
+The generic `trpg_kernel` owns program validation and execution boundaries. The CoC adapter owns dice and game-specific mechanics. Adding another rule system means implementing the adapter boundary, not adding keyword branches to the kernel.
+
+### Contributing
+
+Please keep changes general: add a reproducible failing trace, fix the IR/kernel/adapter or generated contract, and add a regression test. Scenario-name, NPC-name, or phrase-specific runtime branches are not accepted.
+
+### License
+
+Code and original documentation are released under [CC BY-NC 4.0](LICENSE). Third-party game materials are not included and remain subject to their own licenses and copyright.

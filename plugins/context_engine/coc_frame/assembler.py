@@ -1,4 +1,4 @@
-"""Build cache-friendly canonical, route, and volatile v5 frames."""
+"""Build cache-friendly canonical, route, and volatile v6 frames."""
 from __future__ import annotations
 
 import hashlib
@@ -13,6 +13,7 @@ from .dialogue import build_dialogue_window, content_text, current_turn_contract
 from .model import ContextState, SetupState, unique
 from .routing import rule_path, select_rule_bundles
 from .state_contract import compact_field_dictionary
+from .standard_skills import canonical_skill_table
 from .state_store import StateStore
 
 
@@ -91,7 +92,7 @@ class FrameAssembler:
     def _canonical(self, state: ContextState, *, narration_safe: bool = False) -> tuple[str, list[str]]:
         world = state.world
         labels, blocks = self._base_sources()
-        paths = [rule_path(self.repository_root, "core-check"), rule_path(self.repository_root, "skills")]
+        paths = [rule_path(self.repository_root, "core-check")]
         if not narration_safe:
             paths.append(self.store.guide_dir(world.module_id) / "00-总览.md")
         appendix = self.store.guide_dir(world.module_id) / "附录-角色与怪物.md"
@@ -102,22 +103,34 @@ class FrameAssembler:
         for path in paths:
             source = self._read(path, required=path.name != "附录-角色与怪物.md")
             if source: labels.append(source[0]); blocks.append(source[1])
+        labels.append("generated:standard-skill-catalog")
+        blocks.append("\n===== STANDARD SKILL SOURCE: generated:standard-skill-catalog =====\n" + canonical_skill_table() + "\n")
         dictionary = json.dumps(compact_field_dictionary(), ensure_ascii=False, separators=(",", ":"), sort_keys=True)
-        header = "\nAuthority sources are complete and never dialogue-compressed. State is read-only; change it only through the current resolution form.\n===== V5 STATE FIELD DICTIONARY =====\n" + dictionary + "\n"
+        header = "\nAuthority sources are complete and never dialogue-compressed. State is read-only; change it only through the signed Form v11.\n===== V6 STATE AND INTENT IR FIELD DICTIONARY =====\n" + dictionary + "\n"
         return header + "".join(blocks), labels
 
     def _route(self, state: ContextState, *, narration_safe: bool = False, include_scene_prose: bool = True) -> tuple[str, list[str]]:
         world = state.world; destination_by_gate: dict[str, list[str]] = {}; requested_rules: list[str] = []
         scene_ids = {scene_id for scene_id, row in world.scene_records.items() if row.get("status") == "active"}
+        step_index = {
+            step_id: step
+            for program in world.intent_programs.values()
+            for step_id, step in (program.get("steps") or {}).items()
+        }
         for gate_id, gate in world.pending_action_gates.items():
-            destinations = unique([str(action.get("travel", {}).get("to", "")) for action in gate.get("actions_by_character", {}).values() if action.get("kind") == "travel"])
+            referenced_steps = [step_id for values in gate.get("step_refs_by_character", {}).values() for step_id in values]
+            destinations = unique([
+                str((step_index.get(step_id, {}).get("travel") or {}).get("to", ""))
+                for step_id in referenced_steps
+                if step_index.get(step_id, {}).get("kind") == "travel"
+            ])
             if destinations: destination_by_gate[gate_id] = destinations; scene_ids.update(destinations)
             requested_rules.extend(gate.get("rule_bundle_ids", []))
         scene_paths = [self.store.resolve_scene(world.module_id, scene_id) for scene_id in sorted(scene_ids, key=str.casefold)]
         paths = list(scene_paths) if include_scene_prose else []
         if not narration_safe:
             for bundle in select_rule_bundles(state, unique(requested_rules)):
-                if bundle != "skills": paths.append(rule_path(self.repository_root, bundle))
+                paths.append(rule_path(self.repository_root, bundle))
         labels: list[str] = []; blocks: list[str] = []; seen: set[Path] = set()
         for path in paths:
             resolved = path.resolve()
@@ -164,23 +177,65 @@ class FrameAssembler:
             "event_cursor": state.event_cursor,
         }
 
+    def _player_known_view(
+        self,
+        state: ContextState,
+        events: list[dict[str, Any]],
+        *,
+        include_scene_prose: bool = True,
+    ) -> dict[str, Any]:
+        """Build an explicit safe surface for table clarifications.
+
+        The full Keeper route remains available for adjudication, but answers to
+        no-action questions must be grounded only in this view.
+        """
+        if not state.is_active or not state.world:
+            return {}
+        world = state.world
+        readable_scenes: dict[str, str] = {}
+        if include_scene_prose:
+            for scene_id in sorted(world.referenced_scene_ids(), key=str.casefold):
+                source = self._read_player_scene(self.store.resolve_scene(world.module_id, scene_id))
+                if source:
+                    readable_scenes[scene_id] = source[1].strip()
+        disclosed = {
+            ident: deepcopy(row)
+            for ident, row in world.world_facts.items()
+            if (row.get("disclosure") or {}).get("scope") != "keeper_only"
+        }
+        delivered = [
+            {"sequence": row.get("sequence"), "event_id": row.get("event_id"), "delivery_text": row.get("delivery_text")}
+            for row in events[-12:]
+            if str(row.get("delivery_text", "")).strip()
+        ]
+        return {
+            "characters": list(world.characters),
+            "character_whereabouts": deepcopy(world.character_whereabouts),
+            "world_facts": disclosed,
+            "character_beliefs": deepcopy(world.character_beliefs),
+            "recent_delivery": delivered,
+            "player_readable_scenes": readable_scenes,
+        }
+
     def _preparing(self, setup: SetupState) -> tuple[str, str, list[str]]:
         labels, blocks = self._base_sources()
         for name in setup.characters:
             source = self._read(self.store.character_core_path(name), required=False)
             if source: labels.append(source[0]); blocks.append(source[1])
         dictionary = json.dumps(compact_field_dictionary(), ensure_ascii=False, separators=(",", ":"), sort_keys=True)
-        canonical = "\nSpoiler-free setup context. Do not load story guides.\n===== V5 STATE FIELD DICTIONARY =====\n" + dictionary + "\n" + "".join(blocks)
-        route = "\n===== SETUP =====\n" + json.dumps({**setup.to_dict(), "missing": setup.missing}, ensure_ascii=False, indent=2, sort_keys=True)
+        labels.append("generated:standard-skill-catalog")
+        blocks.append("\n===== STANDARD SKILL SOURCE: generated:standard-skill-catalog =====\n" + canonical_skill_table() + "\n")
+        canonical = "\nSpoiler-free setup context. Do not load story guides.\n===== V6 STATE AND INTENT IR FIELD DICTIONARY =====\n" + dictionary + "\n" + "".join(blocks)
+        route = "\n===== SETUP =====\n" + json.dumps({**setup.to_dict(), "missing": setup.missing, "choices": self.store.setup_choices(setup)}, ensure_ascii=False, indent=2, sort_keys=True)
         if setup.character_creation_active:
-            for bundle in ("character-creation", "skills"):
+            for bundle in ("character-creation",):
                 source = self._read(rule_path(self.repository_root, bundle)); labels.append(source[0]); route += source[1]
         return canonical, route, labels
 
     def _idle(self) -> tuple[str, str, list[str]]:
         labels, blocks = self._base_sources()
         dictionary = json.dumps(compact_field_dictionary(), ensure_ascii=False, separators=(",", ":"), sort_keys=True)
-        return "\nSpoiler-free idle context.\n===== V5 STATE FIELD DICTIONARY =====\n" + dictionary + "\n" + "".join(blocks), "\n===== LIFECYCLE_STATE =====\nidle\n", labels
+        return "\nSpoiler-free idle context.\n===== V6 STATE AND INTENT IR FIELD DICTIONARY =====\n" + dictionary + "\n" + "".join(blocks), "\n===== LIFECYCLE_STATE =====\nidle\n", labels
 
     def _relevant_events(self, state: ContextState, limit: int = 12) -> list[dict[str, Any]]:
         if not state.is_active: return []
@@ -215,29 +270,60 @@ class FrameAssembler:
         contract_messages = conversation_messages if conversation_messages is not None else request_messages
         preliminary_missing = state.setup.missing if state.lifecycle_state == "preparing" and state.setup else []
         contract = current_turn_contract(contract_messages, incoming, lifecycle=state.lifecycle_state, missing=preliminary_missing)
-        if state.is_active and contract.get("mode") == "submit_semantics" and state.world.pending_action_gates:
-            pending = []
+        if state.lifecycle_state == "preparing" and state.setup:
+            contract["setup_choices"] = self.store.setup_choices(state.setup)
+        if state.is_active and state.world.pending_action_gates and contract.get("mode") in {"compile_intent", "compile_after_rule_lookup"}:
+            rows = []
             for gate_id, gate in state.world.pending_action_gates.items():
-                waiting = sorted(set(gate.get("required_characters", [])).difference(gate.get("actions_by_character", {})))
-                pending.append({"gate_id": gate_id, "status": gate.get("status"), "clock_scope": gate.get("clock_scope"), "waiting_for": waiting, "scene_ids": gate.get("scene_ids", [])})
-            global_rows = [row for row in pending if row["clock_scope"] == "global"]
-            if len(global_rows) == 1:
-                row = global_rows[0]; next_call = self.store.pending_next_call(row["gate_id"])
-                contract = {
-                    "mode": "continue_pending_gate" if row["waiting_for"] else "resolve_pending_gate",
-                    "allowed_tools": ["coc_context_play"], "required_operation": "continue" if row["waiting_for"] else "resolve",
-                    "gate_id": row["gate_id"], "waiting_for": row["waiting_for"], "next_call": next_call,
-                    "instruction": "A global timed gate already owns the world slice. If this new player message supplies waiting_for actions, copy next_call once; otherwise ask only for the missing declarations. Never create a new submit.",
-                }
+                next_call = self.store.pending_next_call(gate_id)
+                waiting = sorted(set(gate.get("required_characters", [])).difference(gate.get("step_refs_by_character", {})))
+                rows.append({
+                    "gate_id": gate_id,
+                    "status": gate.get("status"),
+                    "clock_scope": gate.get("clock_scope"),
+                    "waiting_for": waiting,
+                    "next_call": next_call,
+                })
+            if len(rows) == 1:
+                row = rows[0]
+                operation = str((row["next_call"] or {}).get("operation") or ((row["next_call"] or {}).get("arguments") or {}).get("operation", ""))
+                if operation == "continue":
+                    contract = {
+                        "mode": "continue_intent_gate",
+                        "allowed_tools": ["coc_context_turn"],
+                        "required_operation": "continue_or_independent_compile",
+                        "gate_id": row["gate_id"],
+                        "waiting_for": row["waiting_for"],
+                        "next_call": row["next_call"],
+                        "instruction": "If the player declared a waiting_for character, compile only that program into next_call. If the player explicitly acts with a different character in a non-overlapping scene, use one independent compile; the engine validates separation. Never predict or replace gate membership.",
+                    }
+                elif operation == "decide":
+                    contract = {
+                        "mode": "decide_frozen_check",
+                        "allowed_tools": ["coc_context_turn"],
+                        "required_operation": "decide",
+                        "gate_id": row["gate_id"],
+                        "next_call": row["next_call"],
+                        "instruction": "Map only the player's explicit choice into the signed decision call. Do not recompile the program or reconsider the check.",
+                    }
+                else:
+                    contract = {
+                        "mode": "resolve_intent_batch",
+                        "allowed_tools": ["coc_context_resolve"],
+                        "gate_id": row["gate_id"],
+                        "next_call": row["next_call"],
+                        "instruction": "WRITE_FORM_NOW: fill the signed placeholders once and resolve. No schema recap, candidates, reroll, outcome rehearsal, hidden causal explanation, or file inspection.",
+                    }
             else:
-                contract["pending_local_gates"] = pending
-                contract["instruction"] += " Local gates already exist: use continue only when this input answers that gate's waiting_for characters; an independent non-overlapping scene action may use one new submit."
+                contract["pending_action_gates"] = rows
+                contract["allowed_tools"] = ["coc_context_turn", "coc_context_resolve"]
+                contract["instruction"] = "Use the matching engine-issued next_call. A new compile is legal only for an explicitly named character and scene that do not overlap any local gate; the engine decides. Do not predict participants or scope."
         controls = [deepcopy(item) for item in request_messages if item.get("role") in {"system", "developer"}]
-        if contract.get("mode") == "narrate_committed":
+        if contract.get("mode") == "deliver_committed":
             volatile = "\n===== TURN CONTRACT =====\n" + json.dumps(contract, ensure_ascii=False, sort_keys=True)
             messages = controls + [{"role": "user", "content": self._message("volatile", volatile)}]
             return AssembledContext(messages, "", "", _token_estimate(messages), 0, tuple())
-        narration_safe = contract.get("mode") in {"narrate_opening", "narrate_resume", "narrate_committed"}
+        narration_safe = contract.get("mode") in {"narrate_opening", "narrate_resume"}
         if state.lifecycle_state == "active":
             canonical, canonical_labels = self._canonical(state, narration_safe=narration_safe); route, route_labels = self._route(state, narration_safe=narration_safe, include_scene_prose=contract.get("mode") != "narrate_resume"); labels = canonical_labels + route_labels
             cursor = state.world.dialogue_cursor; volatile_state: Any = self._narration_state(state) if narration_safe else state.to_dict(); relevant_events = [] if narration_safe else self._relevant_events(state)
@@ -252,9 +338,20 @@ class FrameAssembler:
         remaining = max(0, usable - fixed_cost) if budget_limited else self.dialogue_summary_chars + self.dialogue_recent_chars
         window = build_dialogue_window(conversation_messages, incoming_text=incoming, dialogue_floor_turn=cursor["floor_turn"], last_committed_turn=cursor["committed_turn"], recent_messages=self.recent_messages, summary_chars=min(self.dialogue_summary_chars, remaining // 3), recent_chars=min(self.dialogue_recent_chars, remaining))
         volatile = "\n===== TURN CONTRACT =====\n" + json.dumps(contract, ensure_ascii=False, sort_keys=True)
+        if state.lifecycle_state == "active":
+            volatile += "\n===== PLAYER-KNOWN VIEW (ONLY SOURCE FOR NO-ACTION CLARIFICATIONS) =====\n" + json.dumps(
+                self._player_known_view(
+                    state,
+                    relevant_events,
+                    include_scene_prose=contract.get("mode") != "narrate_resume",
+                ),
+                ensure_ascii=False,
+                indent=2,
+                sort_keys=True,
+            )
         volatile += "\n===== COMPLETE CURRENT STATE (READ ONLY) =====\n" + json.dumps(volatile_state, ensure_ascii=False, indent=2, sort_keys=True)
         volatile += "\n===== RELEVANT COMMITTED EVENTS =====\n" + json.dumps(relevant_events, ensure_ascii=False, indent=2, sort_keys=True)
         volatile += "\n===== COMPACTED OLDER DIALOGUE =====\n" + (window.summary or "(none)") + "\n===== RECENT DIALOGUE =====\n" + (window.recent or "(none)") + "\n===== CURRENT PLAYER INPUT =====\n" + incoming
         messages = fixed + [{"role": "user", "content": self._message("volatile", volatile)}]; estimated = _token_estimate(messages)
-        if budget_limited and estimated > usable: raise ContextBudgetError("完整 v5 状态、权威资料和未提交对话超出预算；拒绝静默截断")
+        if budget_limited and estimated > usable: raise ContextBudgetError("完整 schema v6 状态、权威资料和未提交对话超出预算；拒绝静默截断")
         return AssembledContext(messages, canonical_sig, route_sig, estimated, window.total_turns + (1 if incoming else 0), tuple(labels))

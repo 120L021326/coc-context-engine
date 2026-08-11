@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "revision": 1,
+  "identity": {"name": "小红", "occupation": "船舶修理技师", "age": 28},
+  "attributes": {"STR": 55, "CON": 50, "SIZ": 50, "DEX": 65, "APP": 55, "INT": 65, "POW": 55, "EDU": 60},
+  "derived": {"hp_max": 10, "san_max": 99, "mp_max": 11, "mov": 9, "db": "0", "build": 0, "dodge": 32},
+  "skills": {
+    "locksmith": {"id": "locksmith", "label": "锁匠", "value": 65, "development_mark": false},
+    "mechanical_repair": {"id": "mechanical_repair", "label": "机械维修", "value": 60, "development_mark": false},
+    "electrical_repair": {"id": "electrical_repair", "label": "电气维修", "value": 50, "development_mark": false},
+    "spot_hidden": {"id": "spot_hidden", "label": "侦查", "value": 50, "development_mark": false},
+    "listen": {"id": "listen", "label": "聆听", "value": 55, "development_mark": false},
+    "cthulhu_mythos": {"id": "cthulhu_mythos", "label": "克苏鲁神话", "value": 0, "development_mark": false}
+  },
+  "stats": {"hp": 10, "san": 55, "mp": 11, "luck": 60},
+  "conditions": [],
+  "notes": [],
+  "sanity": {"day_id": "scenario-day-1", "day_start_san": 55, "day_loss": 0, "habituation": {}, "insanity": null, "mental_hardening": false},
+  "processed_development_ids": [],
+  "background": {"理念": "任何机械故障都有可以追溯的原因。", "重要之人": "经营码头修理铺的师傅。"},
+  "equipment": ["小型工具包", "工作手套", "手电筒"],
+  "weapons": []
+}

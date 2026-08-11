@@ -7,9 +7,29 @@ group_sessions_per_user: false
 agent:
   max_turns: 30
   reasoning_effort: low
+  # The CoC profile is a game runtime, not a coding workspace. This prevents
+  # the repository cwd from injecting Hermes' coding-agent brief.
+  coding_context: off
+  # Hermes may auto-offer its recently shipped worker toolset even after a
+  # narrow platform selection; keep it out of the game-only profile.
+  disabled_toolsets:
+    - kanban
 
 code_execution:
   max_tool_calls: 30
+
+# Expose only the six context-engine tools in this dedicated profile. `no_mcp`
+# also prevents globally enabled MCP servers from leaking into the CoC prompt.
+platform_toolsets:
+  cli:
+    - context_engine
+    - no_mcp
+
+# Durable campaign memory belongs to context_state/events, not Hermes' generic
+# cross-session memory prompt.
+memory:
+  memory_enabled: false
+  user_profile_enabled: false
 
 # Streaming does not change model compute, but makes a slow provider response
 # visible instead of looking like a frozen terminal.

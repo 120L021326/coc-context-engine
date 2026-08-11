@@ -1,5 +1,5 @@
 {
-  "schema_version": 5,
+  "schema_version": 6,
   "state_version": 12,
   "lifecycle_state": "active",
   "setup": null,
@@ -16,8 +16,11 @@
       "02-旧灯塔.md": {"status": "active", "phase": "exploration", "npc_ids": [], "summary": "小红抵达旧灯塔外入口。", "rule_bundle_ids": []}
     },
     "world_facts": {
-      "fact-ledger-missing-page": {"statement": "港务登记簿缺少一页", "subject_refs": [{"type": "scene", "id": "01-码头办公室.md"}], "disclosure": {"scope": "characters", "character_ids": ["小明"]}, "source_event_id": "event-000001"},
-      "fact-tower-locked": {"statement": "旧灯塔入口通常上锁", "subject_refs": [{"type": "scene", "id": "02-旧灯塔.md"}], "disclosure": {"scope": "characters", "character_ids": ["小红"]}, "source_event_id": "event-000002"}
+      "opening-premise": {"statement": "调查员根据一封匿名来信的指引，在夜间来到雾港的码头办公室。", "subject_refs": [{"type": "scene", "id": "01-码头办公室.md"}], "disclosure": {"scope": "all_characters"}, "source_event_id": "session-start"},
+      "opening-motive:小明": {"statement": "小明希望查清匿名来信提到的第三夜怪声", "subject_refs": [{"type": "character", "id": "小明"}, {"type": "scene", "id": "01-码头办公室.md"}], "disclosure": {"scope": "all_characters"}, "source_event_id": "session-start"},
+      "opening-motive:小红": {"statement": "小红陪同小明，并想确认怪声是否来自旧灯塔", "subject_refs": [{"type": "character", "id": "小红"}, {"type": "scene", "id": "01-码头办公室.md"}], "disclosure": {"scope": "all_characters"}, "source_event_id": "session-start"},
+      "fact-ledger-missing-page": {"statement": "港务登记簿缺少一页", "subject_refs": [{"type": "scene", "id": "01-码头办公室.md"}], "disclosure": {"scope": "characters", "character_ids": ["小明"]}, "source_event_id": "event-000002"},
+      "fact-tower-locked": {"statement": "旧灯塔入口通常上锁", "subject_refs": [{"type": "scene", "id": "02-旧灯塔.md"}], "disclosure": {"scope": "characters", "character_ids": ["小红"]}, "source_event_id": "event-000003"}
     },
     "character_beliefs": {
       "小明": {},
@@ -25,20 +28,57 @@
     },
     "entity_relationships": {},
     "open_story_threads": {
-      "thread-missing-page": {"summary": "查明登记簿缺页的去向", "related_refs": [{"type": "fact", "id": "fact-ledger-missing-page"}], "source_event_id": "event-000001"}
+      "thread-missing-page": {"summary": "查明登记簿缺页的去向", "related_refs": [{"type": "fact", "id": "fact-ledger-missing-page"}], "source_event_id": "event-000002"}
     },
     "item_placements": {
       "blue-wax-key": {"label": "蓝蜡铜钥匙", "holder": {"type": "character", "id": "小红"}}
     },
+    "rule_options": {
+      "sanity": {"mental_hardening": false, "multiple_checks": false},
+      "luck_spending": false
+    },
     "character_mechanics": {
-      "小明": {"stats": {"hp": 11, "san": 60, "mp": 12, "luck": 55}, "conditions": [], "notes": []},
-      "小红": {"stats": {"hp": 10, "san": 55, "mp": 11, "luck": 60}, "conditions": [], "notes": []}
+      "小明": {
+        "character_revision": 1,
+        "attributes": {"STR": 50, "CON": 55, "SIZ": 55, "DEX": 60, "APP": 50, "INT": 70, "POW": 60, "EDU": 70},
+        "derived": {"hp_max": 11, "san_max": 99, "mp_max": 12, "mov": 8, "db": "0", "build": 0, "dodge": 30},
+        "skills": {
+          "spot_hidden": {"id": "spot_hidden", "label": "侦查", "value": 70, "development_mark": false},
+          "library_use": {"id": "library_use", "label": "图书馆使用", "value": 55, "development_mark": false},
+          "listen": {"id": "listen", "label": "聆听", "value": 60, "development_mark": false},
+          "persuade": {"id": "persuade", "label": "说服", "value": 45, "development_mark": false},
+          "mechanical_repair": {"id": "mechanical_repair", "label": "机械维修", "value": 40, "development_mark": false},
+          "cthulhu_mythos": {"id": "cthulhu_mythos", "label": "克苏鲁神话", "value": 0, "development_mark": false}
+        },
+        "stats": {"hp": 11, "san": 60, "mp": 12, "luck": 55},
+        "conditions": [], "notes": [],
+        "sanity": {"day_id": "scenario-day-1", "day_start_san": 60, "day_loss": 0, "habituation": {}, "insanity": null, "mental_hardening": false},
+        "processed_development_ids": []
+      },
+      "小红": {
+        "character_revision": 1,
+        "attributes": {"STR": 55, "CON": 50, "SIZ": 50, "DEX": 65, "APP": 55, "INT": 65, "POW": 55, "EDU": 60},
+        "derived": {"hp_max": 10, "san_max": 99, "mp_max": 11, "mov": 9, "db": "0", "build": 0, "dodge": 32},
+        "skills": {
+          "locksmith": {"id": "locksmith", "label": "锁匠", "value": 65, "development_mark": false},
+          "mechanical_repair": {"id": "mechanical_repair", "label": "机械维修", "value": 60, "development_mark": false},
+          "electrical_repair": {"id": "electrical_repair", "label": "电气维修", "value": 50, "development_mark": false},
+          "spot_hidden": {"id": "spot_hidden", "label": "侦查", "value": 50, "development_mark": false},
+          "listen": {"id": "listen", "label": "聆听", "value": 55, "development_mark": false},
+          "cthulhu_mythos": {"id": "cthulhu_mythos", "label": "克苏鲁神话", "value": 0, "development_mark": false}
+        },
+        "stats": {"hp": 10, "san": 55, "mp": 11, "luck": 60},
+        "conditions": [], "notes": [],
+        "sanity": {"day_id": "scenario-day-1", "day_start_san": 55, "day_loss": 0, "habituation": {}, "insanity": null, "mental_hardening": false},
+        "processed_development_ids": []
+      }
     },
     "action_eligibility": {
-      "小明": {"can_act": true, "reason": "", "restore_at_tick": null},
-      "小红": {"can_act": true, "reason": "", "restore_at_tick": null}
+      "小明": {"can_act": true, "controller": "player", "reason": "", "restore_at_tick": null},
+      "小红": {"can_act": true, "controller": "player", "reason": "", "restore_at_tick": null}
     },
     "global_clock": {"tick": 0, "countdowns": {}},
+    "intent_programs": {},
     "pending_action_gates": {},
     "dialogue_cursor": {"session_id": "example", "floor_turn": 0, "committed_turn": 3}
   }

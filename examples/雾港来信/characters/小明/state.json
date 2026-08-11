@@ -1,7 +1,0 @@
-{
-  "schema_version": 5,
-  "name": "小明",
-  "stats": {"hp": 11, "san": 60, "mp": 12, "luck": 55},
-  "conditions": [],
-  "notes": []
-}

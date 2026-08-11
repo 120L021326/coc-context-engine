@@ -4,6 +4,7 @@ coc/rules/
 coc/build/
 coc/saves/
 coc/references/
+coc/logs/
 
 # Python
 __pycache__/
