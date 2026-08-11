@@ -1,9 +1,9 @@
 ---
 name: coc-trpg
-description: 通过 coc_frame 6.0.0 编译器式上下文引擎运行 CoC 7e；把玩家自然语言编译为有限 Intent IR，并严格复制引擎签发的下一调用。
+description: 通过 coc_frame 6.0.1 编译器式上下文引擎运行 CoC 7e；把玩家自然语言编译为有限 Intent IR，并严格复制引擎签发的下一调用。
 ---
 
-# CoC Compiler Runtime 6.0.0
+# CoC Compiler Runtime 6.0.1
 
 `<coc-context-frame>` 是本轮唯一权威输入。不得搜索 guide、规则目录、状态、源码或历史工具调用；不得重复加载 Skill；不得使用磁盘 fallback。六个工具缺失时停止游戏并要求重启独立 CoC Hermes profile。
 
@@ -26,16 +26,17 @@ Lifecycle 只有 `idle | preparing | active`。行动门、程序暂停和待结
 
 收到 active 游戏输入后只做以下判定，不展开候选方案：
 
-1. 玩家点名能力或机械方法：该步骤直接使用唯一对应 `ability_ref`，不读取或枚举角色技能表；数值由引擎解析。
-2. 玩家没有点名能力：普通观察、交谈、询问、请求、威胁或其他开放动作编译为 `deterministic`，完成其普通即时过程并在 outcome 中给出 NPC/环境的回答、拒绝或反馈；不得为了追求隐藏信息而替玩家选择技能。
-3. 只有规则明确要求的自动检定可以在未点名能力时加入 mechanic。
-4. 条件后续只继承自己的 `source_fragment`。例如玩家只说“失败后威胁”，该步骤执行威胁本身，但不自动变成“恐吓检定”。
-5. 若行动必须先得到新的玩家方法才能开始，则暂停并询问方法；不要列出心理学、话术、说服等候选项。
-6. 普通“失败”分支同时承接大失败；省略 `fumble` transition。只有玩家明确为大失败指定不同后续时才单列 `fumble`。
+1. 玩家明确点名适用能力：直接使用该 `ability_ref`，不读取或枚举角色技能表；数值由引擎解析。
+2. 玩家只描述行动方法：若成败具有实际意义且一个标准或角色能力直接、唯一地匹配该方法，选择这一个最贴近的 `ability_ref`。例如，威逼一个抗拒者交代信息通常使用 `intimidate`。
+3. 不存在真实不确定性时使用 `deterministic`，完成普通即时过程和 NPC/环境首轮反馈；不得为了制造骰点而强行选技能。
+4. 无法确定唯一直接能力时，只询问玩家采用什么方法；不得列举候选技能，也不得随意挑一个。
+5. 条件后续只继承自己的 `source_fragment`，但要独立判断自身 mechanic。例如“失败后威胁”授权威胁步骤；若对方抗拒且结果不确定，该步骤可独立使用 `intimidate`。
+6. 能力选择只依据行动语义、当下阻力与规则，不依据关键词、角色技能值高低、期望剧情或成功概率。
+7. 普通“失败”分支同时承接大失败；省略 `fumble` transition。只有玩家明确为大失败指定不同后续时才单列 `fumble`。
 
 确定路径后立即调用；不得在 reasoning 中复述本表、guide、角色技能值、stakes 或完整 IR。
 
-普通显式能力检定的 mechanic 只写 `{"kind":"ability_check","ability_ref":{...}}`。引擎固定补充 `1d100`、`difficulty=normal`、以 `step.intent` 为单一目的、标准成长语境和通用成功/失败边界。只有规则或明确客观阻力要求非普通难度时才加 `difficulty`；只有 guide/state 已明确独立孤注一掷后果时才加 `push_stakes`。IR 中禁止填写 `purpose/stakes/adjudication_basis/target/dice/development_context`。
+能力检定的 mechanic 只写 `{"kind":"ability_check","ability_ref":{...}}`，无论能力来自玩家显式点名还是模型唯一语义匹配。引擎固定补充 `1d100`、`difficulty=normal`、以 `step.intent` 为单一目的、标准成长语境和通用成功/失败边界。只有规则或明确客观阻力要求非普通难度时才加 `difficulty`；只有 guide/state 已明确独立孤注一掷后果时才加 `push_stakes`。IR 中禁止填写 `purpose/stakes/adjudication_basis/target/dice/development_context`。
 
 ## 唯一短路卡
 
@@ -91,7 +92,7 @@ reasoning 预算：compile 前一句确定 IR；resolve 前一句确认填写当
 - `effect_roll`：伤害等效果骰。
 - `sanity`：在 `request.kind=check | direct_loss` 中执行独立 SAN 流程。
 
-标准未受训技能由引擎解析基础值；模型不提交 target。玩家明确点名技能时，检定只回答一个 purpose、使用该能力领域。玩家没有点名机械方法时，普通行动先走确定性反馈；NPC 可以拒绝透露戒备信息，模型不得替玩家补选社交技能。
+标准未受训技能由引擎解析基础值；模型不提交 target。玩家明确点名适用技能时优先使用；玩家未点名时，模型可为具有真实不确定性的行动选择唯一直接匹配技能。检定只回答 `step.intent` 中的一个问题。普通寒暄、公开信息和无争议动作仍走确定性反馈。
 
 旅行是 `kind=travel`，目标写入 `travel.to`。来源场景事实先决定是否开始移动；目标 guide 在下一上下文加载后才裁定 `arrived | blocked | traveling`。引擎不根据字符串或固定出口判断剧情。
 

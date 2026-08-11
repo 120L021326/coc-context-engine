@@ -44,6 +44,20 @@ def ability_mechanic(*, skill: str = "spot_hidden", difficulty: str = "normal") 
     return value
 
 
+def ability_step(step_id: str, intent: str, fragment: str, *, skill: str, target: str | None = None) -> dict:
+    return {
+        "step_id": step_id,
+        "kind": "act",
+        "intent": intent,
+        "source_fragment": fragment,
+        "mechanics": ability_mechanic(skill=skill),
+        "transitions": {
+            "success": {"kind": "step", "step_id": target} if target else {"kind": "end"},
+            "failure": {"kind": "end"},
+        },
+    }
+
+
 def program(character: str, steps: list[dict], entry: str | None = None) -> dict:
     return {"character": character, "entry_step_id": entry or steps[0]["step_id"], "steps": steps}
 
@@ -269,11 +283,12 @@ class IntentCompilerTests(CompilerFixture):
             "transitions": {"success": {"kind": "end"}, "failure": {"kind": "step", "step_id": "threaten"}},
             "failure_policy": "accept_and_branch",
         }
-        second = deterministic_step("threaten", "威胁该男子", "如果失败威胁男人")
-        with patch("coc_frame.state_store.random.randint", return_value=1):
+        second = ability_step("threaten", "威胁该男子", "如果失败威胁男人", skill="intimidate")
+        with patch("coc_frame.state_store.random.randint", side_effect=[1]) as roller:
             ready = self.compile([program("小明", [first, second])])
         self.assertEqual(ready["next_call"]["resolution_form"]["required_results_for"], ["talk"])
         self.assertNotIn("threaten", ready["next_call"]["resolution_form"]["locked_step_results"])
+        self.assertEqual(roller.call_count, 1)
 
     def test_failure_branch_activates_without_player_decision(self) -> None:
         self.start()
@@ -286,11 +301,15 @@ class IntentCompilerTests(CompilerFixture):
             "transitions": {"success": {"kind": "end"}, "failure": {"kind": "step", "step_id": "threaten"}},
             "failure_policy": "accept_and_branch",
         }
-        second = deterministic_step("threaten", "威胁该男子", "如果失败威胁男人")
-        with patch("coc_frame.state_store.random.randint", return_value=99):
+        second = ability_step("threaten", "威胁该男子", "如果失败威胁男人", skill="intimidate")
+        with patch("coc_frame.state_store.random.randint", side_effect=[99, 1]) as roller:
             ready = self.compile([program("小明", [first, second])])
         self.assertEqual(ready["status"], "ready_to_resolve")
         self.assertEqual(ready["next_call"]["resolution_form"]["required_results_for"], ["talk", "threaten"])
+        gates = self.store.require_active().world.pending_action_gates.values()
+        frozen_checks = [row for gate in gates for row in gate["checks_by_id"].values()]
+        self.assertIn("intimidate", {row.get("ability_ref", {}).get("id") for row in frozen_checks})
+        self.assertEqual(roller.call_count, 2)
 
     def test_fumble_without_explicit_transition_uses_failure_branch(self) -> None:
         self.start()
@@ -303,8 +322,8 @@ class IntentCompilerTests(CompilerFixture):
             "transitions": {"success": {"kind": "end"}, "failure": {"kind": "step", "step_id": "threaten"}},
             "failure_policy": "accept_and_branch",
         }
-        second = deterministic_step("threaten", "威胁该男子", "如果失败威胁男人")
-        with patch("coc_frame.state_store.random.randint", return_value=100):
+        second = ability_step("threaten", "威胁该男子", "如果失败威胁男人", skill="intimidate")
+        with patch("coc_frame.state_store.random.randint", side_effect=[100, 1]):
             ready = self.compile([program("小明", [first, second])])
         form = ready["next_call"]["resolution_form"]
         self.assertEqual(form["locked_step_results"]["talk"], "fumble")

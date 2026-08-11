@@ -8,6 +8,10 @@ from typing import Any
 
 
 _SPACE = re.compile(r"\s+")
+_DELIVERY_GUARD_ERRORS = {
+    "当前玩家回合已经结算，只能交付 committed narration。",
+    "当前玩家回合的目录/准备步骤已经完成，或唯一修复机会已用尽；请交付当前结果并等待新玩家消息。",
+}
 
 
 def content_text(content: Any) -> str:
@@ -159,11 +163,49 @@ def current_turn_contract(
     *,
     lifecycle: str = "active",
     missing: list[str] | None = None,
+    idle_resources: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Return one compiler phase; never infer a second action submission."""
     results = current_turn_tool_results(request_messages, incoming_text)
+    blocked_by_delivery_guard = False
+    while results and str(results[-1][1].get("error", "")).strip() in _DELIVERY_GUARD_ERRORS:
+        blocked_by_delivery_guard = True
+        results.pop()
+    if blocked_by_delivery_guard and not results:
+        return {
+            "mode": "delivery_guard_terminal",
+            "allowed_tools": [],
+            "tool_calls_allowed": False,
+            "instruction": "STOP_TOOLS: emit one short final placeholder now. The delivery guard will replace it with the already committed player-safe result. Do not repair, retry, or explain the blocked call.",
+        }
     if not results:
         if lifecycle == "idle":
+            resources = idle_resources or {}
+            matched_modules: dict[str, dict[str, Any]] = {}
+            for row in resources.get("modules") or []:
+                if not isinstance(row, dict):
+                    continue
+                module_id, title = str(row.get("id", "")).strip(), str(row.get("title", "")).strip()
+                if module_id and (module_id in incoming_text or (title and title in incoming_text)):
+                    matched_modules[module_id] = row
+            matched_characters = [
+                str(row.get("name", "")).strip()
+                for row in resources.get("characters") or []
+                if isinstance(row, dict) and str(row.get("name", "")).strip() in incoming_text
+            ]
+            matched_characters.sort(key=incoming_text.find)
+            if len(matched_modules) == 1 or (not matched_modules and matched_characters):
+                arguments: dict[str, Any] = {"operation": "select"}
+                if len(matched_modules) == 1:
+                    arguments["module"] = next(iter(matched_modules))
+                if matched_characters:
+                    arguments["characters"] = matched_characters
+                return {
+                    "mode": "select_exact_idle_resources",
+                    "allowed_tools": ["coc_context_setup"],
+                    "next_call": {"tool": "coc_context_setup", "arguments": arguments},
+                    "instruction": "CALL_NOW: copy next_call exactly once. These are exact catalog identities, not inferred story semantics. Do not catalog again, rewrite identifiers, add defaults, or reconsider the selection.",
+                }
             return {
                 "mode": "bootstrap",
                 "allowed_tools": ["coc_context_catalog", "coc_context_setup", "coc_context_session"],
@@ -186,8 +228,8 @@ def current_turn_contract(
             "mode": "compile_intent",
             "allowed_tools": ["coc_context_turn", "coc_context_rules", "coc_context_session"],
             "required_operation": "compile",
-            "reasoning_policy": "Exactly one short sentence containing only the number of programs and whether the player explicitly supplied a branch. Never inspect whether a skill is trained or missing; never calculate or mention a base/target value. Do not mention guide details, candidate skills, gate membership, Form fields, or inactive outcomes.",
-            "instruction": "COMPILE_NOW: call once. PROGRAM_ROOT_EXACT={character,entry_step_id,steps}; kind/intent/source_fragment/mechanics/transitions belong only inside steps[]. Emit one program per named PC. A player-named ability maps directly to one ability_check; the engine privately resolves all values. A plain observation, conversation, request, threat, or other action with no named ability is deterministic and receives its ordinary immediate feedback or refusal; do not invent a skill check for it. Conditional follow-ups inherit only their own source_fragment, so do not attach an unspoken skill. Generic failure also covers fumble: omit the fumble transition unless the player explicitly gave it a different branch. Never predict a gate, enumerate skills, inspect files, prewrite outcomes, or rehearse branches.",
+            "reasoning_policy": "Exactly one short sentence containing only the number of programs, whether the player supplied a branch, and any single inferred ability ID. Never inspect whether that ability is trained or missing; never calculate or mention a base/target value. Do not mention guide details, candidate skills, gate membership, Form fields, or inactive outcomes.",
+            "instruction": "COMPILE_NOW: call once, except when a necessary check has no single clearly matching ability; in that case ask only for the player's method and do not call a tool. PROGRAM_ROOT_EXACT={character,entry_step_id,steps}; kind/intent/source_fragment/mechanics/transitions belong only inside steps[]. Emit one program per named PC. If the player explicitly names an applicable ability, use that ability_ref. Otherwise, when the described approach has meaningful uncertainty and exactly one ability directly matches, select that one closest ability_ref without listing alternatives; for example, coercing a resistant person normally maps to intimidate. If no check is needed, use deterministic. The engine privately resolves all values and never infers skills from keywords. Each conditional follow-up is authorized only by its own source_fragment, but receives its own independent semantic mechanic selection. Generic failure also covers fumble: omit the fumble transition unless the player explicitly gave it a different branch. Never predict a gate, enumerate skills, inspect files, prewrite outcomes, or rehearse branches.",
         }
 
     tool_name, payload = results[-1]

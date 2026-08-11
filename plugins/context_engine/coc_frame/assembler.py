@@ -269,7 +269,19 @@ class FrameAssembler:
         incoming = self._incoming(request_messages, incoming_message); state = self.store.load_state(); missing: list[str] = []
         contract_messages = conversation_messages if conversation_messages is not None else request_messages
         preliminary_missing = state.setup.missing if state.lifecycle_state == "preparing" and state.setup else []
-        contract = current_turn_contract(contract_messages, incoming, lifecycle=state.lifecycle_state, missing=preliminary_missing)
+        idle_resources = None
+        if state.lifecycle_state == "idle":
+            idle_resources = {
+                "modules": self.store.module_catalog(),
+                "characters": self.store.character_catalog(),
+            }
+        contract = current_turn_contract(
+            contract_messages,
+            incoming,
+            lifecycle=state.lifecycle_state,
+            missing=preliminary_missing,
+            idle_resources=idle_resources,
+        )
         if state.lifecycle_state == "preparing" and state.setup:
             contract["setup_choices"] = self.store.setup_choices(state.setup)
         if state.is_active and state.world.pending_action_gates and contract.get("mode") in {"compile_intent", "compile_after_rule_lookup"}:

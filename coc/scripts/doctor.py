@@ -96,7 +96,7 @@ def main() -> int:
 
     plugin_manifest = plugin / "plugin.yaml"
     if plugin_manifest.is_file():
-        check('version: "6.0.0"' in plugin_manifest.read_text(encoding="utf-8-sig"), "coc_frame 6.0.0", "coc_frame 插件版本不是 6.0.0", errors)
+        check('version: "6.0.1"' in plugin_manifest.read_text(encoding="utf-8-sig"), "coc_frame 6.0.1", "coc_frame 插件版本不是 6.0.1", errors)
 
     state_path = root / "saves" / "context_state.json"
     if state_path.is_file():

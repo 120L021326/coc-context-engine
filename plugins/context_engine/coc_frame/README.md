@@ -1,4 +1,4 @@
-# coc_frame 6.0.0
+# coc_frame 6.0.1
 
 Hermes request-level context engine implementing schema v6, Intent IR v1 and Resolution Form v11.
 

@@ -4,7 +4,7 @@
 
 [![CI](https://github.com/120L021326/coc-context-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/120L021326/coc-context-engine/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)
-![Plugin](https://img.shields.io/badge/coc__frame-6.0.0-6C5CE7)
+![Plugin](https://img.shields.io/badge/coc__frame-6.0.1-6C5CE7)
 ![Status](https://img.shields.io/badge/status-experimental-orange)
 [![License](https://img.shields.io/badge/license-CC%20BY--NC%204.0-lightgrey.svg)](LICENSE)
 
@@ -90,19 +90,26 @@ flowchart LR
         "kind": "act",
         "intent": "威胁该男子交代信息",
         "source_fragment": "如果失败威胁男人",
-        "mechanics": {"kind": "deterministic"},
-        "transitions": {"completed": {"kind": "end"}}
+        "mechanics": {
+          "kind": "ability_check",
+          "ability_ref": {"kind": "skill", "id": "intimidate"}
+        },
+        "transitions": {
+          "success": {"kind": "end"},
+          "failure": {"kind": "end"}
+        }
       }
     ]
   }]
 }
 ```
 
-普通显式能力检定只需要技能引用。引擎固定补齐 `1d100`、普通难度、以
+能力检定只需要技能引用。玩家显式点名技能时直接使用；玩家只描述方法时，模型在
+存在真实不确定性且一个技能直接、唯一匹配时选择该技能，不枚举候选项。引擎固定补齐 `1d100`、普通难度、以
 `step.intent` 为唯一检定目的、标准成长语境以及通用成功/失败边界；只有当前规则或
 已加载事实明确要求更高难度时，IR 才额外填写 `difficulty`。
 
-成功时只执行 `talk`；失败时引擎接受冻结失败并激活 `threaten`。引擎不靠“威胁”等字符串理解剧情，控制流来自模型编译出的、带玩家原文授权的 IR。
+成功时只执行 `talk`；失败时引擎接受冻结失败并激活 `threaten`，随后才执行独立的恐吓检定。`intimidate` 是模型依据行动语义作出的唯一能力选择；引擎不靠“威胁”等字符串理解剧情，控制流来自模型编译出的、带玩家原文授权的 IR。
 
 ### 安装
 
@@ -207,6 +214,7 @@ Key properties:
 
 - finite, acyclic per-character programs with source authorization;
 - lazy branches — inactive paths never roll or narrate;
+- semantic mechanic selection — players may name a skill or simply describe an approach; the model selects at most one direct match while the engine never keyword-matches prose;
 - shared global gates for combat, chases, and countdowns;
 - independent local gates for non-overlapping split scenes;
 - complete `idle | preparing | active` lifecycle;

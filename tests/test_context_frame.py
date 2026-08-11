@@ -47,6 +47,27 @@ class LifecycleAndContractTests(CompilerFixture):
             },
         )
 
+    def test_exact_idle_resources_issue_one_setup_call_without_recatalog(self) -> None:
+        contract = current_turn_contract(
+            [{"role": "user", "content": "死者的顿足舞，小红和小明"}],
+            "死者的顿足舞，小红和小明",
+            lifecycle="idle",
+            idle_resources={
+                "modules": [{"id": "顿足舞", "title": "死者的顿足舞"}, {"id": "雾港来信", "title": "雾港来信"}],
+                "characters": [{"name": "小明"}, {"name": "小红"}, {"name": "棋子"}],
+            },
+        )
+        self.assertEqual(contract["mode"], "select_exact_idle_resources")
+        self.assertEqual(contract["allowed_tools"], ["coc_context_setup"])
+        self.assertEqual(
+            contract["next_call"],
+            {
+                "tool": "coc_context_setup",
+                "arguments": {"operation": "select", "module": "顿足舞", "characters": ["小红", "小明"]},
+            },
+        )
+        self.assertIn("Do not catalog again", contract["instruction"])
+
     def test_catalog_setup_and_session_lifecycle(self) -> None:
         catalog = self.store.catalog(["modules", "characters", "saves"])
         self.assertEqual(catalog["next_step"], "show_catalog")
@@ -179,16 +200,48 @@ class LifecycleAndContractTests(CompilerFixture):
         self.assertIn("小明和小红接下来想怎么做？", contract["instruction"])
         self.assertIn("exact public premise", contract["instruction"])
 
-    def test_compile_contract_forbids_inferred_skill_for_plain_action(self) -> None:
+    def test_compile_contract_allows_one_semantic_skill_inference(self) -> None:
         contract = current_turn_contract(
             [{"role": "user", "content": "小明询问陌生人"}],
             "小明询问陌生人",
             lifecycle="active",
         )
-        self.assertIn("no named ability is deterministic", contract["instruction"])
-        self.assertIn("do not invent a skill check", contract["instruction"])
+        self.assertIn("exactly one ability directly matches", contract["instruction"])
+        self.assertIn("one closest ability_ref", contract["instruction"])
+        self.assertIn("coercing a resistant person normally maps to intimidate", contract["instruction"])
+        self.assertIn("never infers skills from keywords", contract["instruction"])
         self.assertIn("PROGRAM_ROOT_EXACT={character,entry_step_id,steps}", contract["instruction"])
         self.assertIn("never calculate or mention a base/target value", contract["reasoning_policy"])
+
+    def test_delivery_guard_block_restores_last_successful_phase(self) -> None:
+        catalog = {
+            "ok": True,
+            "result": {"next_step": "show_catalog", "delivery_text": "可用模组与角色"},
+        }
+        blocked = {"error": "当前玩家回合已经结算，只能交付 committed narration。"}
+        messages = [
+            {"role": "user", "content": "我要玩跑团"},
+            {"role": "tool", "name": "coc_context_catalog", "content": json.dumps(catalog, ensure_ascii=False)},
+            {"role": "tool", "name": "coc_context_setup", "content": json.dumps(blocked, ensure_ascii=False)},
+            {"role": "tool", "name": "coc_context_catalog", "content": json.dumps(blocked, ensure_ascii=False)},
+        ]
+        contract = current_turn_contract(messages, "我要玩跑团", lifecycle="idle")
+        self.assertEqual(contract["mode"], "show_catalog")
+        self.assertFalse(contract["tool_calls_allowed"])
+        self.assertEqual(contract["delivery_text"], "可用模组与角色")
+
+    def test_delivery_guard_block_without_visible_success_stops_tools(self) -> None:
+        blocked = {
+            "error": "当前玩家回合的目录/准备步骤已经完成，或唯一修复机会已用尽；请交付当前结果并等待新玩家消息。"
+        }
+        messages = [
+            {"role": "user", "content": "继续"},
+            {"role": "tool", "name": "coc_context_turn", "content": json.dumps(blocked, ensure_ascii=False)},
+        ]
+        contract = current_turn_contract(messages, "继续", lifecycle="active")
+        self.assertEqual(contract["mode"], "delivery_guard_terminal")
+        self.assertFalse(contract["tool_calls_allowed"])
+        self.assertEqual(contract["allowed_tools"], [])
 
 
 class MechanicsRegressionTests(CompilerFixture):

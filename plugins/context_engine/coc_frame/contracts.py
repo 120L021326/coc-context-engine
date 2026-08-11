@@ -203,11 +203,11 @@ def mechanic() -> dict[str, Any]:
             },
         },
         ["kind", "ability_ref"],
-        description="最小 CoC 能力检定引用。玩家点名能力时通常只提交 kind + ability_ref；引擎固定使用 1d100、step.intent 作为单一目的、普通难度和通用成功/失败边界，并解析训练值或基础值。模型不得在 compile 中撰写 purpose、stakes、adjudication_basis、target、dice 或 development_context。transitions 使用 success/failure；fumble 可选，省略时沿 failure。",
+        description="最小 CoC 能力检定引用。玩家点名适用技能时直接引用；玩家只描述行动方法时，模型在结果确有意义的不确定性且存在唯一直接匹配能力时选择一个最贴近的 ability_ref。引擎固定使用 1d100、step.intent 作为单一目的、普通难度和通用成功/失败边界，并解析训练值或基础值。模型不得枚举候选技能，也不得在 compile 中撰写 purpose、stakes、adjudication_basis、target、dice 或 development_context。transitions 使用 success/failure；fumble 可选，省略时沿 failure。",
     )
     opposed = _without_properties(branches[1], {"id", "character", "trigger"})
     opposed["properties"]["kind"] = literal("opposed_check")
-    opposed["description"] = "CoC 对抗检定；仅当玩家明确指定机械方法，或规则明确要求对抗时使用；不得从期望结果反推技能。transitions 使用 success/failure；fumble 可选，省略时自动沿 failure 端点。"
+    opposed["description"] = "CoC 对抗检定；玩家可以明确点名能力，也可以只描述行动方法，由模型在存在唯一直接匹配能力且确有对抗时选择该能力。不得枚举候选技能或从期望结果反推能力。transitions 使用 success/failure；fumble 可选，省略时自动沿 failure 端点。"
     effect_roll = _without_properties(branches[2], {"id", "actors", "trigger"})
     effect_roll["properties"]["kind"] = literal("effect_roll")
     effect_roll["description"] = "效果骰；transitions 只能使用 completed。"
@@ -226,7 +226,7 @@ def mechanic() -> dict[str, Any]:
     )
     return {
         "oneOf": [deterministic, ruling, ability, opposed, effect_roll, sanity],
-        "description": "可选；省略等价于 deterministic。普通观察、交谈、询问、请求、威胁或移动等开放动作在玩家未指定机械方法时不附加能力检定，先完成其普通即时过程并获得世界反馈。条件后续只能使用自身 source_fragment 授权的 mechanic。检定只在步骤实际激活后由引擎掷骰。",
+        "description": "可选；省略等价于 deterministic。显式点名适用技能时直接引用；未点名时，模型依据行动语义和当前阻力最多选择一个唯一直接匹配的能力。结果没有意义的不确定性时使用 deterministic；无法确定唯一能力时要求玩家补充方法，不枚举候选技能。条件后续只能使用自身 source_fragment 授权的行动，但可由模型为该行动独立选择唯一匹配 mechanic。检定只在步骤实际激活后由引擎掷骰；引擎不以关键词判断技能。",
     }
 
 

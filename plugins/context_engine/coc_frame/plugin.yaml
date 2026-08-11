@@ -1,3 +1,3 @@
 name: coc_frame
-version: "6.0.0"
+version: "6.0.1"
 description: Compiler-style TRPG intent runtime with CoC 7e mechanics, lifecycle state, lazy DAG execution, multi-character gates, SAN, development, event ledger, and atomic narration.
