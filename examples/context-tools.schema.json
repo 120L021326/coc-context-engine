@@ -36,6 +36,145 @@
       "description": "处理 idle/preparing 的选择、建卡与开局；严格执行 next_step。",
       "name": "coc_context_setup",
       "parameters": {
+        "$defs": {
+          "character_concept_assessment": {
+            "additionalProperties": false,
+            "properties": {
+              "background_mechanical_claims": {
+                "description": "列出试图由职业、背景或身份文字直接获得的全部规则效果，例如 SAN 减免、免疫或法术能力。",
+                "items": {
+                  "enum": [
+                    "san_loss_reduction",
+                    "san_immunity",
+                    "damage_reduction",
+                    "attribute_or_skill_bonus",
+                    "spell_or_power_access",
+                    "other"
+                  ],
+                  "type": "string"
+                },
+                "type": "array",
+                "uniqueItems": true
+              },
+              "capability_tier": {
+                "description": "按玩家声称角色实际拥有的最高能力分类，不按题材词汇分类。真实法术、超人能力或超自然抗性属于 supernatural。",
+                "enum": [
+                  "ordinary_human",
+                  "exceptional_human",
+                  "supernatural"
+                ],
+                "type": "string"
+              },
+              "nonstandard_skills": {
+                "description": "必须完整覆盖角色当前全部非标准技能；没有时发送空数组。",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "category": {
+                      "description": "根据该技能代表的真实能力分类，不根据名称关键词分类。",
+                      "enum": [
+                        "mundane_specialization",
+                        "setting_specific",
+                        "supernatural_capability"
+                      ],
+                      "type": "string"
+                    },
+                    "label": {
+                      "description": "逐字复制 character.skills 中不在 STANDARD SKILL CATALOG 的技能标签。",
+                      "minLength": 1,
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "label",
+                    "category"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "origin_type": {
+                "description": "按角色在虚构世界中的真实来源分类；异世界/跨维度真实来客属于 otherworldly，扮演、艺名、信念或妄想不因此改变来源。",
+                "enum": [
+                  "setting_native_human",
+                  "setting_native_nonhuman",
+                  "otherworldly",
+                  "unknown"
+                ],
+                "type": "string"
+              },
+              "setting_conflicts": {
+                "description": "完整列出实际存在的设定冲突类别；setting_fit=compatible 时必须为空，incompatible 时至少一项。",
+                "items": {
+                  "enum": [
+                    "historical",
+                    "social_or_occupational",
+                    "biographical",
+                    "rules_framework",
+                    "other"
+                  ],
+                  "type": "string"
+                },
+                "type": "array",
+                "uniqueItems": true
+              },
+              "setting_fit": {
+                "description": "综合判断概念是否与当前模组公开的时代、社会、职业、人物履历及规则框架相容；不要根据单个词判断。",
+                "enum": [
+                  "compatible",
+                  "incompatible",
+                  "unknown"
+                ],
+                "type": "string"
+              },
+              "summary": {
+                "description": "忠实概括玩家声明的角色概念；不得弱化、删除或自行合理化超自然与机械效果。",
+                "maxLength": 240,
+                "minLength": 1,
+                "type": "string"
+              },
+              "supernatural_traits": {
+                "description": "列出玩家作为世界事实声称的全部超自然特质；纯表演、误解、信念或无机械效果的风格描述不列入。",
+                "items": {
+                  "enum": [
+                    "spellcasting",
+                    "supernatural_resistance",
+                    "supernatural_attack",
+                    "supernatural_mobility",
+                    "supernatural_perception",
+                    "nonhuman_physiology",
+                    "other"
+                  ],
+                  "type": "string"
+                },
+                "type": "array",
+                "uniqueItems": true
+              },
+              "technology_fit": {
+                "description": "装备和技术相对当前模组时代的适配性；没有具体技术声明时用 not_applicable，无法判断时用 unknown。",
+                "enum": [
+                  "setting_appropriate",
+                  "anachronistic",
+                  "not_applicable",
+                  "unknown"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "summary",
+              "origin_type",
+              "capability_tier",
+              "technology_fit",
+              "setting_fit",
+              "setting_conflicts",
+              "supernatural_traits",
+              "background_mechanical_claims",
+              "nonstandard_skills"
+            ],
+            "type": "object"
+          }
+        },
         "additionalProperties": false,
         "oneOf": [
           {
@@ -119,12 +258,124 @@
           },
           {
             "additionalProperties": false,
+            "dependentRequired": {
+              "patch": [
+                "concept_assessment"
+              ]
+            },
             "properties": {
+              "concept_assessment": {
+                "$ref": "#/$defs/character_concept_assessment"
+              },
               "operation": {
                 "enum": [
                   "begin_character"
                 ],
                 "type": "string"
+              },
+              "patch": {
+                "additionalProperties": false,
+                "minProperties": 1,
+                "properties": {
+                  "age": {
+                    "minimum": 15,
+                    "type": "integer"
+                  },
+                  "attributes": {
+                    "additionalProperties": false,
+                    "minProperties": 1,
+                    "properties": {
+                      "APP": {
+                        "maximum": 100,
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      "CON": {
+                        "maximum": 100,
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      "DEX": {
+                        "maximum": 100,
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      "EDU": {
+                        "maximum": 100,
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      "INT": {
+                        "maximum": 100,
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      "POW": {
+                        "maximum": 100,
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      "SIZ": {
+                        "maximum": 100,
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      "STR": {
+                        "maximum": 100,
+                        "minimum": 1,
+                        "type": "integer"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "background": {
+                    "additionalProperties": {
+                      "type": "string"
+                    },
+                    "type": "object"
+                  },
+                  "creation_method": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "equipment": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "gender": {
+                    "type": "string"
+                  },
+                  "luck": {
+                    "maximum": 100,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "name": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "occupation": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "skills": {
+                    "additionalProperties": {
+                      "maximum": 100,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "type": "object"
+                  },
+                  "weapons": {
+                    "items": {
+                      "type": "object"
+                    },
+                    "type": "array"
+                  }
+                },
+                "type": "object"
               }
             },
             "required": [
@@ -135,6 +386,9 @@
           {
             "additionalProperties": false,
             "properties": {
+              "concept_assessment": {
+                "$ref": "#/$defs/character_concept_assessment"
+              },
               "operation": {
                 "enum": [
                   "update_character"
@@ -248,7 +502,8 @@
             },
             "required": [
               "operation",
-              "patch"
+              "patch",
+              "concept_assessment"
             ],
             "type": "object"
           },
@@ -381,6 +636,9 @@
                 ],
                 "type": "object"
               },
+              "concept_assessment": {
+                "$ref": "#/$defs/character_concept_assessment"
+              },
               "operation": {
                 "enum": [
                   "finalize_character"
@@ -391,6 +649,7 @@
             "required": [
               "operation",
               "character",
+              "concept_assessment",
               "add_to_session"
             ],
             "type": "object"
@@ -609,6 +868,7 @@
             "type": "object"
           },
           "characters": {},
+          "concept_assessment": {},
           "module": {},
           "opening": {
             "additionalProperties": false,
@@ -634,110 +894,7 @@
             "type": "object"
           },
           "operation": {},
-          "patch": {
-            "additionalProperties": false,
-            "minProperties": 1,
-            "properties": {
-              "age": {
-                "minimum": 15,
-                "type": "integer"
-              },
-              "attributes": {
-                "additionalProperties": false,
-                "minProperties": 1,
-                "properties": {
-                  "APP": {
-                    "maximum": 100,
-                    "minimum": 1,
-                    "type": "integer"
-                  },
-                  "CON": {
-                    "maximum": 100,
-                    "minimum": 1,
-                    "type": "integer"
-                  },
-                  "DEX": {
-                    "maximum": 100,
-                    "minimum": 1,
-                    "type": "integer"
-                  },
-                  "EDU": {
-                    "maximum": 100,
-                    "minimum": 1,
-                    "type": "integer"
-                  },
-                  "INT": {
-                    "maximum": 100,
-                    "minimum": 1,
-                    "type": "integer"
-                  },
-                  "POW": {
-                    "maximum": 100,
-                    "minimum": 1,
-                    "type": "integer"
-                  },
-                  "SIZ": {
-                    "maximum": 100,
-                    "minimum": 1,
-                    "type": "integer"
-                  },
-                  "STR": {
-                    "maximum": 100,
-                    "minimum": 1,
-                    "type": "integer"
-                  }
-                },
-                "type": "object"
-              },
-              "background": {
-                "additionalProperties": {
-                  "type": "string"
-                },
-                "type": "object"
-              },
-              "creation_method": {
-                "minLength": 1,
-                "type": "string"
-              },
-              "equipment": {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              },
-              "gender": {
-                "type": "string"
-              },
-              "luck": {
-                "maximum": 100,
-                "minimum": 0,
-                "type": "integer"
-              },
-              "name": {
-                "minLength": 1,
-                "type": "string"
-              },
-              "occupation": {
-                "minLength": 1,
-                "type": "string"
-              },
-              "skills": {
-                "additionalProperties": {
-                  "maximum": 100,
-                  "minimum": 0,
-                  "type": "integer"
-                },
-                "type": "object"
-              },
-              "weapons": {
-                "items": {
-                  "type": "object"
-                },
-                "type": "array"
-              }
-            },
-            "type": "object"
-          },
+          "patch": {},
           "rule_options": {}
         },
         "type": "object"
@@ -2871,6 +3028,57 @@
                               "type": "object"
                             }
                           ]
+                        },
+                        "required_resources": {
+                          "description": "可选但语义强制：步骤使用任何具体随身物品、工具或武器时必须列出每项资源。carried_item 必须来自该角色权威装备/武器标签；tracked_item 必须是角色当前可接触的重要物品。没有使用具体资源时完全省略，禁止用本字段让不存在的物品成为事实。",
+                          "items": {
+                            "oneOf": [
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "kind": {
+                                    "enum": [
+                                      "carried_item"
+                                    ],
+                                    "type": "string"
+                                  },
+                                  "label": {
+                                    "description": "逐字复制该角色 CHARACTER RESOURCE AUTHORITY 中的装备或武器标签。",
+                                    "minLength": 1,
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "label"
+                                ],
+                                "type": "object"
+                              },
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "item_id": {
+                                    "description": "逐字复制当前 world.item_placements 中由该角色持有或位于同场景的 item_id。",
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "kind": {
+                                    "enum": [
+                                      "tracked_item"
+                                    ],
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "item_id"
+                                ],
+                                "type": "object"
+                              }
+                            ]
+                          },
+                          "minItems": 1,
+                          "type": "array"
                         },
                         "rules_needed": {
                           "description": "可选；仅在本步骤确实需要额外短规则包时提供，空时省略。",
@@ -5064,6 +5272,57 @@
                               "type": "object"
                             }
                           ]
+                        },
+                        "required_resources": {
+                          "description": "可选但语义强制：步骤使用任何具体随身物品、工具或武器时必须列出每项资源。carried_item 必须来自该角色权威装备/武器标签；tracked_item 必须是角色当前可接触的重要物品。没有使用具体资源时完全省略，禁止用本字段让不存在的物品成为事实。",
+                          "items": {
+                            "oneOf": [
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "kind": {
+                                    "enum": [
+                                      "carried_item"
+                                    ],
+                                    "type": "string"
+                                  },
+                                  "label": {
+                                    "description": "逐字复制该角色 CHARACTER RESOURCE AUTHORITY 中的装备或武器标签。",
+                                    "minLength": 1,
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "label"
+                                ],
+                                "type": "object"
+                              },
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "item_id": {
+                                    "description": "逐字复制当前 world.item_placements 中由该角色持有或位于同场景的 item_id。",
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "kind": {
+                                    "enum": [
+                                      "tracked_item"
+                                    ],
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "item_id"
+                                ],
+                                "type": "object"
+                              }
+                            ]
+                          },
+                          "minItems": 1,
+                          "type": "array"
                         },
                         "rules_needed": {
                           "description": "可选；仅在本步骤确实需要额外短规则包时提供，空时省略。",

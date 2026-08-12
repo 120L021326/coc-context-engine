@@ -19,6 +19,8 @@ if str(PLUGIN_ROOT) not in sys.path:
     sys.path.insert(0, str(PLUGIN_ROOT))
 
 from coc_frame.character_store import CharacterStore, profile_from_character  # noqa: E402
+from coc_frame.character_creation import default_character_creation_policy  # noqa: E402
+from coc_frame.character_creation import character_concept_schema  # noqa: E402
 from coc_frame.contracts import get_tool_schemas  # noqa: E402
 from coc_frame.engine import CocFrameEngine  # noqa: E402
 from coc_frame.model import ContextState  # noqa: E402
@@ -84,6 +86,7 @@ def validate_runtime_smoke() -> list[str]:
             guide.mkdir(parents=True)
             (guide / "manifest.json").write_text(json.dumps({
                 "schema_version": 1, "id": "smoke", "title": "Smoke", "player_summary": "safe", "entry_scene": "entry.md",
+                "character_creation_policy": default_character_creation_policy("Smoke 现实人类调查员设定"),
                 "opening_hooks": [{"id": "default", "label": "Smoke", "premise": "调查员来到测试地点。", "fit": "自动测试", "default": True}],
             }, ensure_ascii=False), encoding="utf-8")
             (guide / "entry.md").write_text("# Entry\n\n## 场景描述（玩家可读）\n一间空房。\n", encoding="utf-8")
@@ -151,10 +154,66 @@ def validate_hygiene() -> list[str]:
             errors.append(f"field dictionary {row.get('field')}: missing {sorted(missing)}")
 
     version = release_version()
-    for relative in ("README.md", "docs/上下文工程说明.md", "plugins/context_engine/coc_frame/README.md", "skills/coc-trpg/SKILL.md"):
+    versioned_docs = ("README.md", "docs/上下文工程说明.md", "plugins/context_engine/coc_frame/README.md", "skills/coc-trpg/SKILL.md")
+    for relative in versioned_docs:
         path = REPOSITORY_ROOT / relative
-        if path.is_file() and version not in path.read_text(encoding="utf-8-sig"):
-            errors.append(f"{relative}: does not declare {version}")
+        if path.is_file():
+            content = path.read_text(encoding="utf-8-sig")
+            if version not in content:
+                errors.append(f"{relative}: does not declare {version}")
+            stale = {match for match in re.findall(r"coc_frame\s+(\d+\.\d+\.\d+)", content) if match != version}
+            if stale:
+                errors.append(f"{relative}: contains stale coc_frame versions {sorted(stale)}")
+
+    setup_schema = next(row["parameters"] for row in get_tool_schemas() if row["name"] == "coc_context_setup")
+    expected_concept = character_concept_schema()
+    concept_ref = {"$ref": "#/$defs/character_concept_assessment"}
+    if (setup_schema.get("$defs") or {}).get("character_concept_assessment") != expected_concept:
+        errors.append("coc_context_setup: character concept definition is missing or drifted")
+    setup_branches = {
+        branch["properties"]["operation"]["enum"][0]: branch
+        for branch in setup_schema.get("oneOf", [])
+    }
+    for operation in ("update_character", "finalize_character"):
+        branch = setup_branches.get(operation, {})
+        if (branch.get("properties") or {}).get("concept_assessment") != concept_ref or "concept_assessment" not in branch.get("required", []):
+            errors.append(f"{operation}: concept_assessment schema is missing or drifted")
+    begin = setup_branches.get("begin_character", {})
+    if (begin.get("properties") or {}).get("concept_assessment") != concept_ref:
+        errors.append("begin_character: concept_assessment schema is missing or drifted")
+
+    for relative in ("skills/coc-trpg/SKILL.md", "skills/coc7e-keeper/SKILL.md", "skills/coc7e-keeper/references/02-角色创建.md", "skills/coc-module-import/SKILL.md"):
+        content = (REPOSITORY_ROOT / relative).read_text(encoding="utf-8-sig")
+        for marker in ("concept_assessment", "character_creation_policy"):
+            if marker not in content:
+                errors.append(f"{relative}: missing current character-creation marker {marker}")
+
+    guide_root = REPOSITORY_ROOT / "coc" / "build" / "guides"
+    for manifest_path in guide_root.glob("*/manifest.json") if guide_root.is_dir() else []:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        if "character_creation_policy" not in manifest:
+            errors.append(f"{manifest_path.relative_to(REPOSITORY_ROOT)}: missing character_creation_policy")
+
+    audited_files = [REPOSITORY_ROOT / "README.md", REPOSITORY_ROOT / "SOUL.md"]
+    for relative_root in ("docs", "plugins", "skills", "coc/scripts", "examples"):
+        root = REPOSITORY_ROOT / relative_root
+        audited_files.extend(
+            path for path in root.rglob("*")
+            if path.is_file() and path.suffix.casefold() in {".md", ".py", ".json", ".yaml", ".yml"}
+        )
+    allowed_tools = set(EXPECTED_TOOLS)
+    for path in audited_files:
+        content = path.read_text(encoding="utf-8-sig")
+        unknown_tools = set(re.findall(r"\bcoc_context_[a-z_]+\b", content)) - allowed_tools
+        if unknown_tools:
+            errors.append(f"{path.relative_to(REPOSITORY_ROOT)}: stale/unknown context tools {sorted(unknown_tools)}")
+        stale_versions = {
+            match
+            for match in re.findall(r"(?:coc_frame\s+|coc__frame-)(\d+\.\d+\.\d+)", content)
+            if match != version
+        }
+        if stale_versions:
+            errors.append(f"{path.relative_to(REPOSITORY_ROOT)}: stale coc_frame versions {sorted(stale_versions)}")
     return errors
 
 

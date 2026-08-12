@@ -15,7 +15,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from .character_store import CharacterStore, mechanics_from_profile, profile_from_character
+from .character_creation import CharacterConceptViolation, character_creation_policy, validate_character_concept
+from .character_store import CharacterStore, carried_item_labels, mechanics_from_profile, profile_from_character
 from .coc_adapter import COC7E_ADAPTER
 from .errors import CocPublicError, UnknownAbilityError
 from .model import ContextState, SetupState, WorldState, phase, unique
@@ -147,6 +148,7 @@ class StateStore:
         if value.get("schema_version") != 1 or not value.get("entry_scene") or value.get("id") != module: raise ValueError("guide manifest is invalid or its id does not match the guide directory")
         self.resolve_scene(module, value["entry_scene"])
         self._opening_hooks(value)
+        character_creation_policy(value)
         return value
 
     @staticmethod
@@ -207,17 +209,21 @@ class StateStore:
         ]
 
     def setup_choices(self, setup: SetupState) -> dict[str, Any]:
+        manifest = self.load_manifest(setup.module_id) if setup.module_id else None
+        policy = character_creation_policy(manifest)
         result: dict[str, Any] = {
             "rule_options": deepcopy(setup.rule_options),
             "rule_options_source": "player_explicit" if setup.rule_options_explicit else "engine_defaults",
+            "character_creation_policy": policy,
         }
         if setup.module_id:
-            manifest = self.load_manifest(setup.module_id)
+            assert manifest is not None
             result["selected_module"] = {
                 "id": setup.module_id,
                 "title": str(manifest.get("title", setup.module_id)),
                 "player_summary": str(manifest.get("player_summary", "")),
                 "opening_hooks": self._opening_hooks(manifest),
+                "character_creation_policy": policy,
             }
         if "characters" in setup.missing:
             result["available_characters"] = self.character_catalog()
@@ -442,7 +448,19 @@ class StateStore:
             for name in setup.characters:
                 if not self.character_core_path(name).is_file(): raise FileNotFoundError(f"character card does not exist: {name}")
 
-    def _finalize_character(self, value: Any) -> tuple[str, dict[str, Any]]:
+    @staticmethod
+    def _validate_character_candidate(candidate: dict[str, Any], concept_assessment: Any, policy: dict[str, Any]) -> dict[str, Any]:
+        try:
+            return validate_character_concept(candidate, concept_assessment, policy)
+        except CharacterConceptViolation as exc:
+            raise CocPublicError(
+                exc.code,
+                exc.message,
+                path="concept_assessment",
+                next_step="wait_for_player",
+            ) from exc
+
+    def _finalize_character(self, value: Any, concept_assessment: Any, policy: dict[str, Any]) -> tuple[str, dict[str, Any]]:
         if not isinstance(value, dict): raise ValueError("character must be an object")
         character = deepcopy(value); name = _name(character.get("name"), "character")
         required = {"STR", "CON", "SIZ", "DEX", "APP", "INT", "POW", "EDU"}
@@ -450,12 +468,13 @@ class StateStore:
         if not str(character.get("occupation", "")).strip() or not isinstance(character.get("skills"), dict): raise ValueError("character requires occupation and skills")
         if not isinstance(character.get("background"), dict) or len([v for v in character["background"].values() if str(v).strip()]) < 2: raise ValueError("character requires at least two non-empty background entries")
         if not isinstance(character.get("equipment"), list): raise ValueError("character requires equipment array")
+        concept = self._validate_character_candidate(character, concept_assessment, policy)
         root, target = self.saves_dir / "characters", self.saves_dir / "characters" / name
         if target.exists() or (root / f"{name}.md").exists(): raise FileExistsError(f"character already exists and will not be overwritten: {name}")
-        character["name"] = name; profile = self.characters.create(profile_from_character(character))
+        character["name"] = name; profile = self.characters.create(profile_from_character(character, concept))
         return name, profile["derived"]
 
-    def setup(self, operation: str, module: Any = None, characters: Any = None, patch: Any = None, character: Any = None, add_to_session: Any = None, rule_options: Any = None, opening: Any = None, dialogue_turn: int = 0, dialogue_session_id: str = "") -> dict[str, Any]:
+    def setup(self, operation: str, module: Any = None, characters: Any = None, patch: Any = None, character: Any = None, concept_assessment: Any = None, add_to_session: Any = None, rule_options: Any = None, opening: Any = None, dialogue_turn: int = 0, dialogue_session_id: str = "") -> dict[str, Any]:
         with self._lock:
             state = self.load_state()
             if state.lifecycle_state == "active": raise ValueError("setup is unavailable while lifecycle_state=active")
@@ -470,16 +489,27 @@ class StateStore:
                 if rule_options is not None:
                     setup.rule_options = deepcopy(rule_options); setup.rule_options_explicit = True
                 next_step = "complete_setup"
-            elif operation == "begin_character": setup.character_creation_active = True; setup.character_draft = {}; next_step = "collect_character"
+            elif operation == "begin_character":
+                if patch is not None and (not isinstance(patch, dict) or not patch): raise ValueError("begin_character.patch must be a non-empty object")
+                if patch is not None and concept_assessment is None: raise ValueError("begin_character.patch requires concept_assessment")
+                candidate = deepcopy(patch or {})
+                policy = character_creation_policy(self.load_manifest(setup.module_id) if setup.module_id else None)
+                concept = self._validate_character_candidate(candidate, concept_assessment, policy) if concept_assessment is not None else {}
+                setup.character_creation_active = True; setup.character_draft = candidate; setup.character_concept_assessment = concept
+                next_step = "continue_character" if candidate else "collect_character"
             elif operation == "update_character":
                 if not setup.character_creation_active: raise ValueError("begin_character must be called before update_character")
                 if not isinstance(patch, dict) or not patch: raise ValueError("update_character requires a non-empty patch")
-                setup.character_draft = _deep_merge(setup.character_draft, patch); next_step = "continue_character"
+                candidate = _deep_merge(setup.character_draft, patch)
+                policy = character_creation_policy(self.load_manifest(setup.module_id) if setup.module_id else None)
+                concept = self._validate_character_candidate(candidate, concept_assessment, policy)
+                setup.character_draft = candidate; setup.character_concept_assessment = concept; next_step = "continue_character"
             elif operation == "finalize_character":
                 if not setup.character_creation_active: raise ValueError("begin_character must be called before finalize_character")
-                name, derived = self._finalize_character(character)
+                policy = character_creation_policy(self.load_manifest(setup.module_id) if setup.module_id else None)
+                name, derived = self._finalize_character(character, concept_assessment, policy)
                 if bool(add_to_session): setup.characters = unique(setup.characters + [name])
-                setup.character_creation_active = False; setup.character_draft = {}; self._commit_state(state)
+                setup.character_creation_active = False; setup.character_draft = {}; setup.character_concept_assessment = {}; self._commit_state(state)
                 return {"lifecycle_state": "preparing", "next_step": "complete_setup", "created_character": name, "derived": derived, "missing": setup.missing, "setup": setup.to_dict(), **self.setup_choices(setup)}
             elif operation == "start":
                 self._select(setup, module, characters)
@@ -858,9 +888,62 @@ class StateStore:
             id_factory=self._program_id,
             adapter_domain=COC7E_ADAPTER.result_domain,
         )
+        self._validate_program_resources(world, compiled)
         for program in compiled:
             world.intent_programs[program["program_id"]] = program
         return [str(program["program_id"]) for program in compiled]
+
+    def _validate_program_resources(self, world: WorldState, programs: list[dict[str, Any]]) -> None:
+        """Reject declared item use before an intent can mutate the world."""
+        for program_index, program in enumerate(programs):
+            character = str(program["character"])
+            profile = self.characters.load(character)
+            carried = set(carried_item_labels(profile))
+            scene_id = world.character_scene(character)
+            for step_index, step in enumerate((program.get("steps") or {}).values()):
+                resources = step.get("required_resources") or []
+                mechanics = step.get("mechanics") if isinstance(step.get("mechanics"), dict) else {}
+                ability_ref = mechanics.get("ability_ref") if isinstance(mechanics.get("ability_ref"), dict) else {}
+                ability_id = str(ability_ref.get("id", ""))
+                if ability_id.startswith("firearms_") and not resources:
+                    raise CocPublicError(
+                        "action_resource_declaration_required",
+                        f"无法执行：{character}的射击行动没有引用当前可用的具体武器。"
+                        "本回合已停止且未修改世界状态；请使用角色已持有或当前可接触的武器。",
+                        path=f"programs.{program_index}.steps.{step_index}.required_resources",
+                        next_step="wait_for_player",
+                    )
+                for resource_index, resource in enumerate(resources):
+                    path = (
+                        f"programs.{program_index}.steps.{step_index}."
+                        f"required_resources.{resource_index}"
+                    )
+                    if resource.get("kind") == "carried_item":
+                        label = str(resource.get("label", "")).strip()
+                        if label not in carried:
+                            raise CocPublicError(
+                                "ungrounded_action_resource",
+                                f"无法执行：{character}当前并未持有装备或武器“{label}”。"
+                                "本回合已停止且未修改世界状态；请改用已持有物品，或先通过剧情取得该物品。",
+                                path=path + ".label",
+                                next_step="wait_for_player",
+                            )
+                        continue
+                    item_id = str(resource.get("item_id", "")).strip()
+                    item = world.item_placements.get(item_id)
+                    holder = item.get("holder") if isinstance(item, dict) else None
+                    accessible = holder == {"type": "character", "id": character} or holder == {
+                        "type": "scene",
+                        "id": scene_id,
+                    }
+                    if not accessible:
+                        raise CocPublicError(
+                            "ungrounded_action_resource",
+                            f"无法执行：{character}当前无法接触物品“{item_id}”。"
+                            "本回合已停止且未修改世界状态；请先找到、接近或取得该物品。",
+                            path=path + ".item_id",
+                            next_step="wait_for_player",
+                        )
 
     @staticmethod
     def _transition(step: dict[str, Any], result_code: str) -> dict[str, Any]:

@@ -77,7 +77,7 @@ def main() -> int:
 
     plugin = root.parent / "plugins" / "context_engine" / "coc_frame"
     if plugin.is_dir():
-        for name in ("__init__.py", "engine.py", "assembler.py", "state_contract.py", "state_store.py", "character_store.py", "standard_skills.py", "coc_adapter.py", "trpg_kernel/intent_ir.py", "errors.py", "plugin.yaml"):
+        for name in ("__init__.py", "engine.py", "assembler.py", "state_contract.py", "state_store.py", "character_store.py", "character_creation.py", "standard_skills.py", "coc_adapter.py", "trpg_kernel/intent_ir.py", "errors.py", "plugin.yaml"):
             check(
                 (plugin / name).is_file(),
                 f"coc_frame/{name}",
@@ -96,7 +96,7 @@ def main() -> int:
 
     plugin_manifest = plugin / "plugin.yaml"
     if plugin_manifest.is_file():
-        check('version: "6.0.1"' in plugin_manifest.read_text(encoding="utf-8-sig"), "coc_frame 6.0.1", "coc_frame 插件版本不是 6.0.1", errors)
+        check('version: "6.2.0"' in plugin_manifest.read_text(encoding="utf-8-sig"), "coc_frame 6.2.0", "coc_frame 插件版本不是 6.2.0", errors)
 
     state_path = root / "saves" / "context_state.json"
     if state_path.is_file():
@@ -124,10 +124,13 @@ def main() -> int:
         invalid_profiles = []
         for path in canonical:
             try:
-                profile = json.loads(path.read_text(encoding="utf-8"))
-                if profile.get("schema_version") != 1 or not isinstance(profile.get("identity"), dict):
-                    invalid_profiles.append(str(path))
-            except (OSError, ValueError, TypeError, json.JSONDecodeError):
+                plugin_parent = root.parent / "plugins" / "context_engine"
+                if str(plugin_parent) not in sys.path:
+                    sys.path.insert(0, str(plugin_parent))
+                from coc_frame.character_store import CharacterStore
+
+                CharacterStore(root / "saves").load(path.parent.name)
+            except (OSError, ValueError, TypeError, ImportError, json.JSONDecodeError):
                 invalid_profiles.append(str(path))
         check(not invalid_profiles, "canonical 角色档案格式有效", f"无效 character.json: {invalid_profiles}", errors)
 
@@ -136,12 +139,15 @@ def main() -> int:
     for path in guide_root.glob("*/manifest.json") if guide_root.is_dir() else []:
         try:
             manifest = json.loads(path.read_text(encoding="utf-8"))
-            hooks = manifest.get("opening_hooks")
-            defaults = sum(1 for row in hooks or [] if isinstance(row, dict) and row.get("default") is True)
-            entry = path.parent / str(manifest.get("entry_scene", ""))
-            if manifest.get("schema_version") != 1 or manifest.get("id") != path.parent.name or not isinstance(hooks, list) or not hooks or defaults != 1 or not entry.is_file():
+            plugin_parent = root.parent / "plugins" / "context_engine"
+            if str(plugin_parent) not in sys.path:
+                sys.path.insert(0, str(plugin_parent))
+            from coc_frame.state_store import StateStore
+
+            StateStore(root).load_manifest(path.parent.name)
+            if "character_creation_policy" not in manifest:
                 invalid_manifests.append(str(path))
-        except (OSError, ValueError, TypeError, json.JSONDecodeError):
+        except (OSError, ValueError, TypeError, ImportError, json.JSONDecodeError):
             invalid_manifests.append(str(path))
     check(not invalid_manifests, "guide manifest 均为当前格式", f"无效 guide manifest: {invalid_manifests}", errors)
 

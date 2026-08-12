@@ -11,11 +11,12 @@ from unittest.mock import patch
 from jsonschema import Draft202012Validator
 
 try:
-    from test_compiler_v6 import CompilerFixture, ability_mechanic, deterministic_step, program
+    from test_compiler_v6 import CompilerFixture, ability_mechanic, deterministic_step, ordinary_concept, program
 except ModuleNotFoundError:
-    from tests.test_compiler_v6 import CompilerFixture, ability_mechanic, deterministic_step, program
+    from tests.test_compiler_v6 import CompilerFixture, ability_mechanic, deterministic_step, ordinary_concept, program
 
 from coc_frame.assembler import FrameAssembler
+from coc_frame.character_creation import default_character_creation_policy
 from coc_frame.character_store import profile_from_character
 from coc_frame.contracts import get_tool_schemas
 from coc_frame.dialogue import current_turn_contract
@@ -104,13 +105,229 @@ class LifecycleAndContractTests(CompilerFixture):
         result = self.store.setup(
             "finalize_character",
             character=character,
+            concept_assessment=ordinary_concept(),
             add_to_session=True,
             dialogue_turn=2,
         )
         self.assertIn("新角色", result["setup"]["characters"])
         self.assertTrue((self.coc / "saves/characters/新角色/character.json").is_file())
         with self.assertRaises(FileExistsError):
-            self.store._finalize_character(character)
+            self.store._finalize_character(character, ordinary_concept(), default_character_creation_policy())
+
+    def test_character_creation_contract_requires_semantic_assessment(self) -> None:
+        schema = next(row["parameters"] for row in get_tool_schemas() if row["name"] == "coc_context_setup")
+        validator = Draft202012Validator(schema)
+        update_errors = list(validator.iter_errors({"operation": "update_character", "patch": {"occupation": "记者"}}))
+        finalize_errors = list(
+            validator.iter_errors(
+                {
+                    "operation": "finalize_character",
+                    "character": {
+                        "name": "甲",
+                        "occupation": "记者",
+                        "attributes": {"STR": 50, "CON": 50, "SIZ": 50, "DEX": 50, "APP": 50, "INT": 50, "POW": 50, "EDU": 50},
+                        "luck": 50,
+                        "skills": {},
+                        "background": {"理念": "求真", "重要之人": "家人"},
+                        "equipment": [],
+                    },
+                    "add_to_session": True,
+                }
+            )
+        )
+        self.assertTrue(update_errors)
+        self.assertTrue(finalize_errors)
+
+    def test_character_creation_mode_precedes_other_missing_setup_choices(self) -> None:
+        contract = current_turn_contract(
+            [],
+            "她其实只是普通舞台演员",
+            lifecycle="preparing",
+            missing=["module", "characters"],
+            character_creation_active=True,
+        )
+        self.assertEqual(contract["mode"], "build_character")
+        self.assertIn("concept_assessment", contract["instruction"])
+        self.assertIn("Do not match keywords", contract["instruction"])
+
+    def test_manifest_character_policy_rejects_schema_drift(self) -> None:
+        path = self.coc / "build/guides/demo/manifest.json"
+        manifest = json.loads(path.read_text(encoding="utf-8"))
+        manifest["character_creation_policy"]["keyword_blacklist"] = ["magic"]
+        path.write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "unknown or missing fields"):
+            self.store.load_manifest("demo")
+
+    def test_otherworldly_supernatural_concept_is_rejected_atomically(self) -> None:
+        concept = ordinary_concept(summary="来自其他世界并实际拥有超自然力量")
+        concept.update(
+            origin_type="otherworldly",
+            capability_tier="supernatural",
+            supernatural_traits=["spellcasting", "supernatural_resistance"],
+            background_mechanical_claims=["san_loss_reduction"],
+        )
+        response = json.loads(
+            self.engine.handle_tool_call(
+                "coc_context_setup",
+                {
+                    "operation": "begin_character",
+                    "patch": {"name": "魔法小红", "occupation": "异世界来客"},
+                    "concept_assessment": concept,
+                },
+            )
+        )
+        self.assertFalse(response["ok"])
+        self.assertEqual(response["error_code"], "character_concept_not_allowed")
+        self.assertEqual(response["next_step"], "wait_for_player")
+        self.assertIn("超自然", response["error"])
+        self.assertEqual(self.store.load_state().lifecycle_state, "idle")
+        self.assertFalse((self.coc / "saves/characters/魔法小红/character.json").exists())
+
+    def test_non_supernatural_setting_conflict_is_also_rejected(self) -> None:
+        concept = ordinary_concept(summary="能力普通但身份履历与模组社会设定冲突")
+        concept.update(setting_fit="incompatible", setting_conflicts=["social_or_occupational", "biographical"])
+        response = json.loads(
+            self.engine.handle_tool_call(
+                "coc_context_setup",
+                {
+                    "operation": "begin_character",
+                    "patch": {"name": "冲突角色", "occupation": "不符合当前社会设定的身份"},
+                    "concept_assessment": concept,
+                },
+            )
+        )
+        self.assertFalse(response["ok"])
+        self.assertEqual(response["error_code"], "character_concept_not_allowed")
+        self.assertIn("社会或职业身份", response["error"])
+
+    def test_character_policy_does_not_match_natural_language_keywords(self) -> None:
+        response = json.loads(
+            self.engine.handle_tool_call(
+                "coc_context_setup",
+                {
+                    "operation": "begin_character",
+                    "patch": {
+                        "name": "舞台演员",
+                        "occupation": "魔法少女扮演者",
+                        "background": {
+                            "description": "以异世界来客为舞台人设",
+                            "belief": "所有魔法都是不具超自然效果的表演",
+                        },
+                    },
+                    "concept_assessment": ordinary_concept(summary="使用幻想舞台人设、没有真实超自然能力的人类演员"),
+                },
+            )
+        )
+        self.assertTrue(response["ok"])
+        self.assertEqual(response["result"]["next_step"], "continue_character")
+        self.assertEqual(self.store.load_state().setup.character_draft["occupation"], "魔法少女扮演者")
+
+    def test_unclassified_or_supernatural_custom_skill_is_rejected(self) -> None:
+        self.store.setup("begin_character")
+        character = {
+            "name": "能力者",
+            "occupation": "调查员",
+            "attributes": {"STR": 40, "CON": 50, "SIZ": 50, "DEX": 60, "APP": 55, "INT": 70, "POW": 60, "EDU": 75},
+            "luck": 45,
+            "skills": {"魔力": 80},
+            "background": {"description": "普通身份", "belief": "依赖真实力量"},
+            "equipment": [],
+            "weapons": [],
+        }
+        incomplete = ordinary_concept(summary="声称拥有额外能力但未分类")
+        response = json.loads(
+            self.engine.handle_tool_call(
+                "coc_context_setup",
+                {"operation": "finalize_character", "character": character, "concept_assessment": incomplete, "add_to_session": True},
+            )
+        )
+        self.assertFalse(response["ok"])
+        self.assertEqual(response["error_code"], "character_concept_incomplete")
+
+        supernatural = ordinary_concept(
+            summary="把自定义技能作为真实超自然能力",
+            nonstandard_skills=[{"label": "魔力", "category": "supernatural_capability"}],
+        )
+        supernatural.update(capability_tier="supernatural", supernatural_traits=["spellcasting"])
+        response = json.loads(
+            self.engine.handle_tool_call(
+                "coc_context_setup",
+                {"operation": "finalize_character", "character": character, "concept_assessment": supernatural, "add_to_session": True},
+            )
+        )
+        self.assertFalse(response["ok"])
+        self.assertEqual(response["error_code"], "character_concept_not_allowed")
+        self.assertFalse((self.coc / "saves/characters/能力者/character.json").exists())
+
+    def test_mundane_custom_specialization_is_allowed_and_persisted(self) -> None:
+        self.store.setup("begin_character")
+        character = {
+            "name": "魔术师",
+            "occupation": "舞台魔术师",
+            "attributes": {"STR": 40, "CON": 50, "SIZ": 50, "DEX": 60, "APP": 65, "INT": 70, "POW": 50, "EDU": 65},
+            "luck": 45,
+            "skills": {"艺术与手艺（舞台魔术）": 70},
+            "background": {"description": "职业舞台表演者", "belief": "技巧胜过迷信"},
+            "equipment": ["扑克牌"],
+            "weapons": [],
+        }
+        concept = ordinary_concept(
+            summary="依靠手法和道具表演的现实人类魔术师",
+            nonstandard_skills=[{"label": "艺术与手艺（舞台魔术）", "category": "mundane_specialization"}],
+        )
+        result = self.store.setup(
+            "finalize_character",
+            character=character,
+            concept_assessment=concept,
+            add_to_session=True,
+        )
+        self.assertEqual(result["created_character"], "魔术师")
+        profile = self.store.characters.load("魔术师")
+        self.assertEqual(profile["concept_assessment"]["capability_tier"], "ordinary_human")
+        self.assertIn("角色概念审查", self.store.characters.core_path("魔术师").read_text(encoding="utf-8"))
+
+    def test_module_policy_can_explicitly_allow_supernatural_characters(self) -> None:
+        path = self.coc / "build/guides/demo/manifest.json"
+        manifest = json.loads(path.read_text(encoding="utf-8"))
+        manifest["character_creation_policy"] = {
+            "setting_label": "允许超自然玩家角色的测试设定",
+            "allowed_origin_types": ["setting_native_human", "otherworldly"],
+            "maximum_capability_tier": "supernatural",
+            "supernatural_traits": "allowed",
+            "background_mechanical_claims": "forbidden",
+            "technology": "unrestricted",
+            "setting_consistency": "unrestricted",
+            "allowed_nonstandard_skill_categories": ["mundane_specialization", "setting_specific", "supernatural_capability"],
+        }
+        path.write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
+        self.store.setup("select", module="demo")
+        self.store.setup("begin_character")
+        character = {
+            "name": "获准能力者",
+            "occupation": "异界术士",
+            "attributes": {"STR": 40, "CON": 50, "SIZ": 50, "DEX": 60, "APP": 55, "INT": 70, "POW": 80, "EDU": 65},
+            "luck": 45,
+            "skills": {"秘法": 80},
+            "background": {"description": "来自异界", "belief": "术法真实存在"},
+            "equipment": [],
+            "weapons": [],
+        }
+        concept = ordinary_concept(
+            summary="该测试模组明确允许的异界施法者",
+            nonstandard_skills=[{"label": "秘法", "category": "supernatural_capability"}],
+        )
+        concept.update(
+            origin_type="otherworldly",
+            capability_tier="supernatural",
+            supernatural_traits=["spellcasting"],
+        )
+        result = self.store.setup(
+            "finalize_character",
+            character=character,
+            concept_assessment=concept,
+            add_to_session=True,
+        )
+        self.assertEqual(result["created_character"], "获准能力者")
 
     def test_rules_lookup_is_bounded_and_idle_is_rejected(self) -> None:
         idle = json.loads(self.engine.handle_tool_call("coc_context_rules", {"source_id": "keeper-07-chase", "query": "行动点"}))
@@ -159,6 +376,13 @@ class LifecycleAndContractTests(CompilerFixture):
         contract = current_turn_contract(messages, "调查", lifecycle="active")
         self.assertFalse(contract["tool_calls_allowed"])
         self.assertEqual(contract["delivery_text"], "committed")
+
+    def test_compile_contract_requires_action_preflight_before_tool_use(self) -> None:
+        contract = current_turn_contract([], "小明拿着不存在的步枪开火", lifecycle="active")
+        self.assertIn("PREFLIGHT_FIRST", contract["instruction"])
+        self.assertIn("CHARACTER RESOURCE AUTHORITY", contract["instruction"])
+        self.assertIn("required_resources", contract["instruction"])
+        self.assertIn("zero tool calls", contract["reasoning_policy"])
 
     def test_prepared_confirmation_has_one_exact_default_start_call(self) -> None:
         contract = current_turn_contract([], "确认", lifecycle="preparing", missing=[])
@@ -421,6 +645,7 @@ class ContextAndDeliveryTests(CompilerFixture):
         text = "\n".join(str(row.get("content", "")) for row in frame.messages)
         player_view = text.split("===== PLAYER-KNOWN VIEW", 1)[1].split("===== COMPLETE CURRENT STATE", 1)[0]
         self.assertIn("调查员来到测试地点", player_view)
+        self.assertIn('"character_resources"', player_view)
         self.assertNotIn("SECRET a.md", player_view)
 
     def test_delivery_guard_replaces_output_once_and_blocks_extra_tools(self) -> None:
@@ -470,6 +695,7 @@ class ContextAndDeliveryTests(CompilerFixture):
         frame = FrameAssembler(self.coc).assemble([{"role": "user", "content": "观察"}], conversation_messages=[{"role": "user", "content": "观察"}])
         text = "\n".join(str(row.get("content", "")) for row in frame.messages)
         self.assertIn("V6 STATE AND INTENT IR FIELD DICTIONARY", text)
+        self.assertIn("CHARACTER RESOURCE AUTHORITY", text)
         self.assertIn("fast_talk", text)
         self.assertNotIn("fast_talk: 话术 = 5", text)
         self.assertIn("Values are engine-private", text)
@@ -560,6 +786,8 @@ PROGRAM_MUTATIONS = [
     lambda p: p["steps"][0].__setitem__("mechanics", {**ability_mechanic(), "target": 50}),
     lambda p: p["steps"][0].__setitem__("rules_needed", []),
     lambda p: p["steps"][0].__setitem__("effect_templates", []),
+    lambda p: p["steps"][0].__setitem__("required_resources", []),
+    lambda p: p["steps"][0].__setitem__("required_resources", [{"kind": "carried_item", "item_id": "wrong"}]),
     lambda p: p["steps"][0].__setitem__("event", {"type": "danger"}),
     lambda p: p["steps"][0].__setitem__("failure_policy", "unknown"),
 ]

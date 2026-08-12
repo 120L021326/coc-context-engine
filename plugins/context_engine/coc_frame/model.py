@@ -106,6 +106,7 @@ class SetupState:
     characters: list[str] = field(default_factory=list)
     character_creation_active: bool = False
     character_draft: dict[str, Any] = field(default_factory=dict)
+    character_concept_assessment: dict[str, Any] = field(default_factory=dict)
     rule_options: dict[str, Any] = field(default_factory=_rule_options)
     rule_options_explicit: bool = False
     dialogue_cursor: dict[str, Any] = field(default_factory=lambda: {"session_id": "", "floor_turn": 0, "committed_turn": 0})
@@ -122,6 +123,7 @@ class SetupState:
         self.characters = unique(self.characters)
         self.character_creation_active = bool(self.character_creation_active)
         self.character_draft = deepcopy(self.character_draft) if isinstance(self.character_draft, dict) else {}
+        self.character_concept_assessment = deepcopy(self.character_concept_assessment) if isinstance(self.character_concept_assessment, dict) else {}
         self.rule_options = _rule_options(self.rule_options)
         self.rule_options_explicit = bool(self.rule_options_explicit)
         cursor = self.dialogue_cursor if isinstance(self.dialogue_cursor, dict) else {}
@@ -263,7 +265,7 @@ class WorldState:
         }
         programs = _records(self.intent_programs)
         program_fields = {"ir_version", "program_id", "character", "source_turn", "status", "entry_step_id", "current_step_id", "steps", "pause", "compiled_at"}
-        step_fields = {"step_id", "kind", "intent", "source_fragment", "spoken", "mechanics", "transitions", "failure_policy", "travel", "rules_needed", "event", "effect_templates"}
+        step_fields = {"step_id", "kind", "intent", "source_fragment", "spoken", "mechanics", "transitions", "failure_policy", "travel", "rules_needed", "event", "effect_templates", "required_resources"}
         active_step_ids: set[str] = set()
         for program_id, program in programs.items():
             unknown = set(program).difference(program_fields)

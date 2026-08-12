@@ -69,6 +69,30 @@ def intent_program_schema(
     """Return the sole public JSON Schema for intent programs."""
 
     text = {"type": "string", "minLength": 1}
+    required_resource = {
+        "oneOf": [
+            _obj(
+                {
+                    "kind": _literal("carried_item"),
+                    "label": {
+                        **text,
+                        "description": "逐字复制该角色 CHARACTER RESOURCE AUTHORITY 中的装备或武器标签。",
+                    },
+                },
+                ["kind", "label"],
+            ),
+            _obj(
+                {
+                    "kind": _literal("tracked_item"),
+                    "item_id": {
+                        **text,
+                        "description": "逐字复制当前 world.item_placements 中由该角色持有或位于同场景的 item_id。",
+                    },
+                },
+                ["kind", "item_id"],
+            ),
+        ]
+    }
     common = {
         "step_id": {
             **text,
@@ -115,6 +139,16 @@ def intent_program_schema(
             "minItems": 1,
             "items": effect_template_schema,
             "description": "可选；把已确定的持久变化绑定到本步骤结果，未命中分支不会应用。",
+        },
+        "required_resources": {
+            "type": "array",
+            "minItems": 1,
+            "items": required_resource,
+            "description": (
+                "可选但语义强制：步骤使用任何具体随身物品、工具或武器时必须列出每项资源。"
+                "carried_item 必须来自该角色权威装备/武器标签；tracked_item 必须是角色当前可接触的重要物品。"
+                "没有使用具体资源时完全省略，禁止用本字段让不存在的物品成为事实。"
+            ),
         },
     }
     act = _obj(

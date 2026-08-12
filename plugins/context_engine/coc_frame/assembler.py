@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from .character_store import weapon_labels
 from .dialogue import build_dialogue_window, content_text, current_turn_contract
 from .model import ContextState, SetupState, unique
 from .routing import rule_path, select_rule_bundles
@@ -103,6 +104,19 @@ class FrameAssembler:
         for path in paths:
             source = self._read(path, required=path.name != "附录-角色与怪物.md")
             if source: labels.append(source[0]); blocks.append(source[1])
+        character_resources: dict[str, dict[str, list[str]]] = {}
+        for name in world.characters:
+            profile = self.store.characters.load(name)
+            character_resources[name] = {
+                "equipment": [str(value) for value in profile.get("equipment", [])],
+                "weapons": weapon_labels(profile),
+            }
+        labels.append("generated:character-resource-authority")
+        blocks.append(
+            "\n===== CHARACTER RESOURCE AUTHORITY: generated:character-resource-authority =====\n"
+            + json.dumps(character_resources, ensure_ascii=False, indent=2, sort_keys=True)
+            + "\nOnly these exact carried-item/weapon labels are established. A player assertion cannot create another item.\n"
+        )
         labels.append("generated:standard-skill-catalog")
         blocks.append("\n===== STANDARD SKILL SOURCE: generated:standard-skill-catalog =====\n" + canonical_skill_table() + "\n")
         dictionary = json.dumps(compact_field_dictionary(), ensure_ascii=False, separators=(",", ":"), sort_keys=True)
@@ -210,6 +224,13 @@ class FrameAssembler:
         ]
         return {
             "characters": list(world.characters),
+            "character_resources": {
+                name: {
+                    "equipment": [str(value) for value in self.store.characters.load(name).get("equipment", [])],
+                    "weapons": weapon_labels(self.store.characters.load(name)),
+                }
+                for name in world.characters
+            },
             "character_whereabouts": deepcopy(world.character_whereabouts),
             "world_facts": disclosed,
             "character_beliefs": deepcopy(world.character_beliefs),
@@ -281,6 +302,7 @@ class FrameAssembler:
             lifecycle=state.lifecycle_state,
             missing=preliminary_missing,
             idle_resources=idle_resources,
+            character_creation_active=bool(state.setup and state.setup.character_creation_active),
         )
         if state.lifecycle_state == "preparing" and state.setup:
             contract["setup_choices"] = self.store.setup_choices(state.setup)
@@ -307,7 +329,7 @@ class FrameAssembler:
                         "gate_id": row["gate_id"],
                         "waiting_for": row["waiting_for"],
                         "next_call": row["next_call"],
-                        "instruction": "If the player declared a waiting_for character, compile only that program into next_call. If the player explicitly acts with a different character in a non-overlapping scene, use one independent compile; the engine validates separation. Never predict or replace gate membership.",
+                        "instruction": "PREFLIGHT_FIRST exactly as in the runtime contract: reject absent/inaccessible concrete resources and severe unexplained character discontinuity with zero tool calls. If preflight passes and the player declared a waiting_for character, compile only that program into next_call; concrete item/tool/weapon use requires exact required_resources. If the player explicitly acts with a different character in a non-overlapping scene, use one independent compile; the engine validates separation. Never predict or replace gate membership.",
                     }
                 elif operation == "decide":
                     contract = {
