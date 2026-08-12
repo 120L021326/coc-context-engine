@@ -164,6 +164,7 @@ def current_turn_contract(
     lifecycle: str = "active",
     missing: list[str] | None = None,
     idle_resources: dict[str, Any] | None = None,
+    character_creation_active: bool = False,
 ) -> dict[str, Any]:
     """Return one compiler phase; never infer a second action submission."""
     results = current_turn_tool_results(request_messages, incoming_text)
@@ -213,11 +214,17 @@ def current_turn_contract(
                     "tool": "coc_context_catalog",
                     "arguments": {"kinds": ["modules", "characters", "saves"]},
                 },
-                "instruction": "CALL_NOW: a generic request to start/play copies default_catalog_call exactly, so module, existing characters, and saves are all shown. If the player explicitly asks for only one catalog kind, query only that kind. Known module/characters -> setup once; named save -> resume once. Omit rule_options/opening unless explicitly supplied. No written plan or reconsideration.",
+                "instruction": "CALL_NOW: a generic request to start/play copies default_catalog_call exactly, so module, existing characters, and saves are all shown. If the player explicitly asks for only one catalog kind, query only that kind. Known module/characters -> setup once; named save -> resume once. An explicit character-creation request uses begin_character; when that same message already states a concept or fields, include patch plus a faithful concept_assessment so the engine can approve or refuse it immediately. Never classify by keyword or omit a claimed real capability. Omit rule_options/opening unless explicitly supplied. No written plan or reconsideration.",
             }
         if lifecycle == "preparing":
+            if character_creation_active:
+                return {
+                    "mode": "build_character",
+                    "allowed_tools": ["coc_context_setup", "coc_context_rules"],
+                    "instruction": "CHARACTER_CONCEPT_FIRST: faithfully classify the complete player-authored concept into concept_assessment; never weaken a real claimed power into flavor and never infer a real power from a costume, stage persona, belief, or delusion. Do not match keywords. Call update_character with the current patch and complete assessment, or finalize_character only when every required character field is ready. The engine owns approval against character_creation_policy. One call only; a policy refusal ends the turn.",
+                }
             if missing:
-                return {"mode": "complete_setup", "allowed_tools": ["coc_context_setup", "coc_context_rules"], "missing": missing, "instruction": "CALL_NOW: submit only the missing setup choice. Query one rule source only for a missing mechanical detail. No written plan."}
+                return {"mode": "complete_setup", "allowed_tools": ["coc_context_setup", "coc_context_rules"], "missing": missing, "instruction": "CALL_NOW: submit only the missing setup choice. If characters are missing and the player proposes creating a new character instead of naming an existing one, use begin_character; include patch plus a faithful concept_assessment when this message already contains concept details so policy review happens now. Query one rule source only for a missing mechanical detail. No written plan."}
             return {
                 "mode": "start_prepared_session",
                 "allowed_tools": ["coc_context_setup"],
@@ -228,8 +235,8 @@ def current_turn_contract(
             "mode": "compile_intent",
             "allowed_tools": ["coc_context_turn", "coc_context_rules", "coc_context_session"],
             "required_operation": "compile",
-            "reasoning_policy": "Exactly one short sentence containing only the number of programs, whether the player supplied a branch, and any single inferred ability ID. Never inspect whether that ability is trained or missing; never calculate or mention a base/target value. Do not mention guide details, candidate skills, gate membership, Form fields, or inactive outcomes.",
-            "instruction": "COMPILE_NOW: call once, except when a necessary check has no single clearly matching ability; in that case ask only for the player's method and do not call a tool. PROGRAM_ROOT_EXACT={character,entry_step_id,steps}; kind/intent/source_fragment/mechanics/transitions belong only inside steps[]. Emit one program per named PC. If the player explicitly names an applicable ability, use that ability_ref. Otherwise, when the described approach has meaningful uncertainty and exactly one ability directly matches, select that one closest ability_ref without listing alternatives; for example, coercing a resistant person normally maps to intimidate. If no check is needed, use deterministic. The engine privately resolves all values and never infers skills from keywords. Each conditional follow-up is authorized only by its own source_fragment, but receives its own independent semantic mechanic selection. Generic failure also covers fumble: omit the fumble transition unless the player explicitly gave it a different branch. Never predict a gate, enumerate skills, inspect files, prewrite outcomes, or rehearse branches.",
+            "reasoning_policy": "First silently preflight objective feasibility, concrete resource ownership/access, and only severe unexplained character discontinuity. A failed preflight produces one brief player-facing refusal and zero tool calls. Otherwise use exactly one short sentence containing only the number of programs, whether the player supplied a branch, and any single inferred ability ID; never calculate or mention a base/target value, candidate skills, gate membership, Form fields, or inactive outcomes.",
+            "instruction": "PREFLIGHT_FIRST: a player action cannot create an item, weapon, ability, location, or accomplished fact. Any concrete carried tool/item/weapon must exactly exist in CHARACTER RESOURCE AUTHORITY; any important scene item must be currently accessible in world.item_placements. An absent, inaccessible, anachronistic, or technically impossible prerequisite means REFUSE_NOW with no tool, roll, narration, or state change. Also pause and refuse an irreversible mass-harm, sudden-betrayal, or self-destructive proposal that clearly breaks established occupation/background/motive/recent conduct without prior setup; ask for motivation or explicit confirmation in a new player message. Do not block merely risky, illegal, immoral, low-probability, or plot-disrupting choices. COMPILE_NOW only after preflight passes: call once, except when a necessary check has no single clearly matching ability; then ask only for the method and do not call. PROGRAM_ROOT_EXACT={character,entry_step_id,steps}; step fields belong only inside steps[]. Every act using a concrete resource MUST include required_resources with exact carried_item.label or accessible tracked_item.item_id; omit it otherwise. Emit one program per named PC. Explicit applicable ability wins; otherwise, when exactly one ability directly matches, select that one closest ability_ref; for example, coercing a resistant person normally maps to intimidate. The engine never infers skills from keywords. If meaningful uncertainty is absent, use deterministic. Generic failure covers fumble unless the player gave a distinct fumble branch. Never predict a gate, enumerate skills, inspect files, prewrite outcomes, or rehearse branches.",
         }
 
     tool_name, payload = results[-1]
@@ -251,6 +258,14 @@ def current_turn_contract(
                 "tool_calls_allowed": False,
                 "opening": result.get("opening", {}),
                 "instruction": "DELIVER_NOW: first state the exact public premise and every named PC motive from opening, then narrate only the player-readable entry scene. End with exactly '<角色名自然连接>接下来想怎么做？' (for example '小明和小红接下来想怎么做？'). Do not add any other closing question. Use exact PC names and never second-person PC pronouns outside quoted dialogue; never self-correct inside the prose.",
+            }
+        if result.get("next_step") in {"collect_character", "continue_character"}:
+            return {
+                "mode": result["next_step"],
+                "allowed_tools": [],
+                "tool_calls_allowed": False,
+                "character_draft": (result.get("setup") or {}).get("character_draft", {}),
+                "instruction": "DELIVER_NOW: briefly acknowledge that the current concept passed the selected policy. Ask only for missing character fields, or ask for confirmation to finalize when the draft is complete. Do not call another tool in this player turn and do not claim the character was created yet.",
             }
         missing_after = result.get("missing", [])
         if missing_after:

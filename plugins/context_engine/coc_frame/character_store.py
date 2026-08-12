@@ -15,10 +15,45 @@ from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
+from .character_creation import normalize_character_concept
 from .standard_skills import standard_skill_id
 
 
 ATTRIBUTES = ("STR", "CON", "SIZ", "DEX", "APP", "INT", "POW", "EDU")
+
+
+def weapon_labels(profile: dict[str, Any]) -> list[str]:
+    """Return stable, player-visible labels for a profile's weapon records."""
+    result: list[str] = []
+    for row in profile.get("weapons", []):
+        if isinstance(row, str):
+            label = row.strip()
+        elif isinstance(row, dict):
+            label = next(
+                (
+                    str(row.get(key, "")).strip()
+                    for key in ("label", "name", "id", "weapon")
+                    if str(row.get(key, "")).strip()
+                ),
+                "",
+            )
+        else:
+            label = ""
+        if label and label not in result:
+            result.append(label)
+    return result
+
+
+def carried_item_labels(profile: dict[str, Any]) -> list[str]:
+    """Return the exact labels accepted by action resource grounding."""
+    result: list[str] = []
+    for value in [*profile.get("equipment", []), *weapon_labels(profile)]:
+        label = str(value).strip()
+        if label and label not in result:
+            result.append(label)
+    return result
+
+
 def _atomic_json(path: Path, value: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, temporary = tempfile.mkstemp(dir=path.parent, prefix=".character.", suffix=".tmp")
@@ -96,6 +131,8 @@ def normalize_profile(value: dict[str, Any]) -> dict[str, Any]:
         "luck": min(99, max(0, int(raw_stats.get("luck", 0)))),
     }
     sanity = value.get("sanity") if isinstance(value.get("sanity"), dict) else {}
+    raw_concept = value.get("concept_assessment")
+    concept = {} if raw_concept in (None, {}) else normalize_character_concept(raw_concept)
     insanity = sanity.get("insanity") if isinstance(sanity.get("insanity"), dict) else None
     habituation: dict[str, dict[str, Any]] = {}
     for ident, row in (sanity.get("habituation") or {}).items():
@@ -118,12 +155,13 @@ def normalize_profile(value: dict[str, Any]) -> dict[str, Any]:
         "background": deepcopy(value.get("background") if isinstance(value.get("background"), dict) else {}),
         "equipment": [str(item) for item in value.get("equipment", [])],
         "weapons": deepcopy(value.get("weapons") if isinstance(value.get("weapons"), list) else []),
+        "concept_assessment": concept,
     }
     result["identity"]["name"] = name; result["identity"]["occupation"] = occupation
     return result
 
 
-def profile_from_character(character: dict[str, Any]) -> dict[str, Any]:
+def profile_from_character(character: dict[str, Any], concept_assessment: dict[str, Any] | None = None) -> dict[str, Any]:
     identity = {"name": str(character["name"]), "occupation": str(character["occupation"])}
     for key in ("age", "gender", "creation_method"):
         if key in character: identity[key] = deepcopy(character[key])
@@ -137,6 +175,7 @@ def profile_from_character(character: dict[str, Any]) -> dict[str, Any]:
         "conditions": [], "notes": [], "sanity": {}, "processed_development_ids": [],
         "background": deepcopy(character.get("background", {})),
         "equipment": deepcopy(character.get("equipment", [])), "weapons": deepcopy(character.get("weapons", [])),
+        "concept_assessment": deepcopy(concept_assessment or {}),
     }
     return normalize_profile(profile)
 
@@ -152,6 +191,28 @@ def render_core(profile: dict[str, Any]) -> str:
     skills = "\n".join(f"- {row['label']} [{ident}]: {row['value']} / {row['value'] // 2} / {row['value'] // 5}{' ✓' if row['development_mark'] else ''}" for ident, row in sorted(profile["skills"].items()))
     background = "\n".join(f"- {key}: {value}" for key, value in profile["background"].items()) or "- （无）"
     equipment = "\n".join(f"- {item}" for item in profile["equipment"]) or "- （无）"
+    weapons = "\n".join(f"- {item}" for item in weapon_labels(profile)) or "- （无）"
+    concept = profile.get("concept_assessment") or {}
+    concept_lines = []
+    if concept:
+        concept_lines.extend(
+            (
+                f"- 概念摘要: {concept['summary']}",
+                f"- 来源类别: {concept['origin_type']}",
+                f"- 能力层级: {concept['capability_tier']}",
+                f"- 技术适配: {concept['technology_fit']}",
+                f"- 设定适配: {concept['setting_fit']}",
+            )
+        )
+        if concept["setting_conflicts"]:
+            concept_lines.append("- 设定冲突: " + "、".join(concept["setting_conflicts"]))
+        if concept["supernatural_traits"]:
+            concept_lines.append("- 超自然特质: " + "、".join(concept["supernatural_traits"]))
+        if concept["background_mechanical_claims"]:
+            concept_lines.append("- 背景机械声明: " + "、".join(concept["background_mechanical_claims"]))
+        if concept["nonstandard_skills"]:
+            concept_lines.append("- 非标准技能分类: " + "、".join(f"{row['label']}={row['category']}" for row in concept["nonstandard_skills"]))
+    concept_text = "\n".join(concept_lines) if concept_lines else "- （旧角色档案：未做结构化概念审查）"
     optional = "\n".join(f"- {key}: {identity[key]}" for key in ("age", "gender", "creation_method") if key in identity)
     d, s = profile["derived"], profile["stats"]
     return f"""# {identity['name']}
@@ -186,9 +247,17 @@ def render_core(profile: dict[str, Any]) -> str:
 
 {background}
 
+## 角色概念审查
+
+{concept_text}
+
 ## 装备
 
 {equipment}
+
+## 武器
+
+{weapons}
 """
 
 

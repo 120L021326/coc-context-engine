@@ -174,7 +174,13 @@ class CocFrameEngine(ContextEngine):
                 )
             return
         missing = state.setup.missing if state.lifecycle_state == "preparing" and state.setup else []
-        contract = current_turn_contract(messages, incoming, lifecycle=state.lifecycle_state, missing=missing)
+        contract = current_turn_contract(
+            messages,
+            incoming,
+            lifecycle=state.lifecycle_state,
+            missing=missing,
+            character_creation_active=bool(state.setup and state.setup.character_creation_active),
+        )
         results = current_turn_tool_results(messages, incoming)
         consecutive_failures = 0
         for _, result in reversed(results):
@@ -285,7 +291,7 @@ class CocFrameEngine(ContextEngine):
             store, turn = self._assembler().store, self._turn(kwargs)
             if name == "coc_context_catalog": result = store.catalog(args["kinds"])
             elif name == "coc_context_setup":
-                result = store.setup(operation=args["operation"], module=args.get("module"), characters=args.get("characters"), patch=args.get("patch"), character=args.get("character"), add_to_session=args.get("add_to_session"), rule_options=args.get("rule_options"), opening=args.get("opening"), dialogue_turn=turn, dialogue_session_id=self._session_id)
+                result = store.setup(operation=args["operation"], module=args.get("module"), characters=args.get("characters"), patch=args.get("patch"), character=args.get("character"), concept_assessment=args.get("concept_assessment"), add_to_session=args.get("add_to_session"), rule_options=args.get("rule_options"), opening=args.get("opening"), dialogue_turn=turn, dialogue_session_id=self._session_id)
             elif name == "coc_context_turn":
                 result = store.turn(
                     operation=args["operation"],

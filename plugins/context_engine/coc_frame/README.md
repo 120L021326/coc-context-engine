@@ -1,4 +1,4 @@
-# coc_frame 6.0.1
+# coc_frame 6.2.0
 
 Hermes request-level context engine implementing schema v6, Intent IR v1 and Resolution Form v11.
 
@@ -12,6 +12,10 @@ Public tools:
 - `coc_context_session`
 
 `trpg_kernel` validates finite per-character DAGs and owns execution boundaries, gates, transactions and delivery. `coc_adapter` lowers active mechanics to CoC 7e checks, SAN and development behavior. Inactive branches are never rolled.
+
+During character creation, the model must submit a complete semantic `concept_assessment`. The store compares finite categories against the selected module's `character_creation_policy`, requires exact coverage of every non-standard skill, and refuses incompatible origins, real supernatural traits, background-granted mechanics, or unverified technology before writing a draft or profile. Natural-language character text is never keyword-scanned.
+
+Before compilation, the Keeper contract rejects impossible or ungrounded action premises and pauses severe unexplained character discontinuities for player confirmation. Concrete item, tool, and weapon use carries `required_resources`; the store validates exact character loadout labels and currently accessible tracked items before an intent program can enter world state.
 
 The engine loads stable canonical contracts first, routed scene/character/rule sources second, and the volatile state, intent cursor, gate/Form and bounded dialogue last. It rejects budget overflow instead of silently truncating authoritative sources.
 

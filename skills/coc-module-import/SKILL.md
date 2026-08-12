@@ -48,6 +48,16 @@ PDF 位于 `coc/mod/<模组名>/`，输出 `coc/build/modules/<模组名>.txt`�
   "title": "向玩家展示的标题",
   "player_summary": "不含真相、凶手、怪物和后期线索的简介",
   "entry_scene": "01-真实开场.md",
+  "character_creation_policy": {
+    "setting_label": "本模组向玩家公开的角色设定范围",
+    "allowed_origin_types": ["setting_native_human"],
+    "maximum_capability_tier": "exceptional_human",
+    "supernatural_traits": "forbidden",
+    "background_mechanical_claims": "forbidden",
+    "technology": "setting_appropriate_only",
+    "setting_consistency": "compatible_only",
+    "allowed_nonstandard_skill_categories": ["mundane_specialization"]
+  },
   "opening_hooks": [
     {
       "id": "night-out",
@@ -63,6 +73,7 @@ PDF 位于 `coc/mod/<模组名>/`，输出 `coc/build/modules/<模组名>.txt`�
 - `id` 必须与 `coc/build/guides/<模组名>/` 的目录名完全一致。
 - `player_summary` 只供 `coc_context_catalog` 展示，严禁写入守秘人秘密。
 - `entry_scene` 必须是该 guide 内真实存在的单个 Markdown 文件名，不得使用绝对路径、子目录或 `..`。
+- `character_creation_policy` 必须使用运行时规定的完整结构化字段，说明玩家角色来源、能力上限、超自然特质、背景机械效果、技术时代和非标准技能类别。建卡时引擎用它审批模型提交的 `concept_assessment`。默认 CoC 7e 模组使用上例的现实人类调查员策略；只有模组确实支持其他玩家角色类型时才能显式放宽。`background_mechanical_claims` 当前固定为 `forbidden`，任何真实加值或抗性都必须先有独立规则实现，不能由背景文字授权。不要增加自然语言关键词黑名单。
 - `opening_hooks` 必填；ID 必须唯一且恰好一项 `default=true`。`label/premise/fit` 必须完全无剧透，并足以解释角色为什么来到入口场景。不得把幕后真相、秘密委托人或尚未公开的 NPC 身份写入钩子。
 - `coc_context_setup({"operation":"start"})` 从 manifest 读取起始场景；不要让 Agent 猜测或传入场景路径。
 

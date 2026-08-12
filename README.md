@@ -4,7 +4,7 @@
 
 [![CI](https://github.com/120L021326/coc-context-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/120L021326/coc-context-engine/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)
-![Plugin](https://img.shields.io/badge/coc__frame-6.0.1-6C5CE7)
+![Plugin](https://img.shields.io/badge/coc__frame-6.2.0-6C5CE7)
 ![Status](https://img.shields.io/badge/status-experimental-orange)
 [![License](https://img.shields.io/badge/license-CC%20BY--NC%204.0-lightgrey.svg)](LICENSE)
 
@@ -36,6 +36,9 @@ flowchart LR
 ### 核心能力
 
 - **开放自然语言，有限控制流**：顺序、条件、旅行、暂停和终止进入 DAG；具体行动仍是开放文本。
+- **结构化建卡审查**：模型把角色概念按真实来源、能力层级、技术适配、背景机械声明和非标准技能进行语义分类；引擎按模组策略审批，不扫描自然语言关键词。
+- **行动真实性预检**：玩家声明不能凭空创造物品或既成事实；不存在、不可接触、时代错误的资源在掷骰前拒绝。严重且无铺垫的角色断裂会先暂停确认，而不是直接写进世界。
+- **资源引用硬校验**：使用具体随身物品、工具或武器的步骤提交 `required_resources`；引擎只接受角色档案中的精确标签或当前可接触的 tracked item，失败时原子回滚。
 - **惰性分支**：`如果失败就威胁` 只有在前一步失败时激活，未选择分支不掷骰、不产生事实。
 - **统一多角色行动门**：战斗、追逐和倒计时等待所有玩家控制且可行动的 PC；单角色是同一机制的集合大小为 1。
 - **跨场景并行**：互不重叠的局部门可以并行；全局计时启动时无损合并，冻结骰点不会重掷。

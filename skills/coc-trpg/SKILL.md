@@ -1,9 +1,9 @@
 ---
 name: coc-trpg
-description: 通过 coc_frame 6.0.1 编译器式上下文引擎运行 CoC 7e；把玩家自然语言编译为有限 Intent IR，并严格复制引擎签发的下一调用。
+description: 通过 coc_frame 6.2.0 编译器式上下文引擎运行 CoC 7e；结构化审查建卡概念与行动资源，再把自然语言编译为有限 Intent IR。
 ---
 
-# CoC Compiler Runtime 6.0.1
+# CoC Compiler Runtime 6.2.0
 
 `<coc-context-frame>` 是本轮唯一权威输入。不得搜索 guide、规则目录、状态、源码或历史工具调用；不得重复加载 Skill；不得使用磁盘 fallback。六个工具缺失时停止游戏并要求重启独立 CoC Hermes profile。
 
@@ -22,9 +22,27 @@ description: 通过 coc_frame 6.0.1 编译器式上下文引擎运行 CoC 7e；�
 
 Lifecycle 只有 `idle | preparing | active`。行动门、程序暂停和待结算不是 lifecycle。
 
+## 建卡概念审查
+
+建卡不接受玩家单方面创造世界事实或机械特权。模型只负责把玩家的完整概念忠实转换为 `concept_assessment`；引擎依据当前 `character_creation_policy` 决定是否允许：
+
+1. 不得用“魔法、异世界”等词做字符串判定。判断玩家是否声称角色在世界中**真实**拥有非人来源、超自然能力、时代外技术或由背景直接获得的规则效果。舞台身份、服装、艺名、信念或妄想若明确没有真实能力，应按其实际人类能力分类。
+2. 不得弱化、遗漏或替玩家圆回不合设定的声明。真实法术、超自然抗性、SAN 减免/免疫等必须进入 Schema 对应的结构化类别；背景文字本身不能授予这些机械效果。
+3. `begin_character` 在同一玩家消息已经给出概念或字段时同时提交 `patch + concept_assessment`，让引擎即时审查；一般空白建卡可只 begin。此后的 `update_character` 和 `finalize_character` 每次都必须提交反映当前完整角色的 assessment。
+4. `nonstandard_skills` 必须逐字、完整覆盖当前 `character.skills` 中所有不在 `STANDARD SKILL CATALOG` 的标签并分类。不得把真实超自然能力伪装成普通专长。
+5. 模组策略拒绝是终止结果：只转述公开原因并等待玩家修改概念，不修复、不重试、不写入角色。Schema 中的字段与枚举是唯一结构来源，不在 reasoning 中重建。
+
 ## 编译短路（高于后文解释）
 
-收到 active 游戏输入后只做以下判定，不展开候选方案：
+收到 active 游戏输入后先做行动真实性预检；此预检高于 `COMPILE_NOW`，失败时不得调用任何工具：
+
+1. 玩家声明只授权“尝试”，不能凭空建立调查员拥有某件物品、已经到达某处、具备某能力或其他既成事实。
+2. 行动使用具体随身道具、工具或武器时，逐字核对 `CHARACTER RESOURCE AUTHORITY`；重要场景物品则核对 `world.item_placements` 及当前位置。未列出、不可接触、时代不存在或无法按描述方式使用时，立即拒绝当前行动，简短说明客观缺口并要求改述。不得掷骰、不得编译、不得用失败结果掩盖不可能前提。
+3. 无铺垫的大规模伤害、突然背叛同伴、自毁或其他不可逆行为，若与角色已建立的职业、背景、开场动机、状态及近期行为明显断裂，暂停并拒绝当前表述；只说明玩家已知的冲突，等待玩家在后续新消息补充动机或明确确认。玩家原消息中的极端行动本身不算确认。
+4. 不要仅因行动危险、违法、不道德、破坏预定剧情或成功率低而判为角色断裂。玩家补充合理动机或在得知冲突后明确坚持，且客观前提成立时，尊重玩家的角色决定并正常编译。
+5. 通过预检后，任何使用具体资源的 `act` 步骤必须填写 `required_resources`：随身物品使用精确 `carried_item.label`，当前可接触的重要物品使用精确 `tracked_item.item_id`；没有具体资源时完全省略。
+
+通过真实性预检后才做以下能力判定，不展开候选方案：
 
 1. 玩家明确点名适用能力：直接使用该 `ability_ref`，不读取或枚举角色技能表；数值由引擎解析。
 2. 玩家只描述行动方法：若成败具有实际意义且一个标准或角色能力直接、唯一地匹配该方法，选择这一个最贴近的 `ability_ref`。例如，威逼一个抗拒者交代信息通常使用 `intimidate`。
@@ -42,12 +60,13 @@ Lifecycle 只有 `idle | preparing | active`。行动门、程序暂停和待结
 
 每个真实玩家消息只做一次：
 
-1. 按角色识别玩家明确授权的有限步骤、顺序和条件。
-2. 编译为每名角色一个有限 DAG；没有新行动时不要编译。
-3. 严格执行上方编译短路；不得枚举替代技能或从目标反推技能。
-4. 不预测 gate、参与者、等待者、分支结果或骰点。
-5. 调用一次，然后只复制引擎签发的 `next_call`。
-6. `resolved` 后停止 reasoning 和工具，只交付 `delivery_text`。
+1. 先执行行动真实性预检；失败即拒绝并等待，零工具调用。
+2. 按角色识别玩家明确授权的有限步骤、顺序和条件。
+3. 编译为每名角色一个有限 DAG；没有新行动时不要编译。
+4. 严格执行上方编译短路；不得枚举替代技能或从目标反推技能。
+5. 不预测 gate、参与者、等待者、分支结果或骰点。
+6. 调用一次，然后只复制引擎签发的 `next_call`。
+7. `resolved` 后停止 reasoning 和工具，只交付 `delivery_text`。
 
 reasoning 预算：compile 前一句确定 IR；resolve 前一句确认填写当前表单；resolved 后零句。禁止 `Wait / Actually / reconsider` 式自我推翻、复述 schema、枚举角色卡或候选技能、预写 outcome、预演分支、搜索文件或重建调用史。内部 reasoning 可以使用当前 Keeper 上下文，但不要复述隐藏资料；最终 outcome 严格受玩家知情边界约束。
 
@@ -61,6 +80,7 @@ reasoning 预算：compile 前一句确定 IR；resolve 前一句确认填写当
 - 每步必须有 `step_id`、`kind`、`source_fragment`、合法 `transitions`；
 - `act/travel` 必须有 `intent`；`pass` 只能来自玩家明确放弃且必须终止；
 - `spoken` 只保存玩家真实说出的 PC 台词，没有则省略。
+- `required_resources`：使用具体随身物品/武器或当前重要物品时语义必填，并只能精确引用权威资源；不能用它创造资源。
 
 程序根严格且只能是 `{"character":...,"entry_step_id":...,"steps":[...]}`。`kind`、`intent`、`source_fragment`、`mechanics`、`transitions` 只属于 `steps[]`；绝不能把任何一个复制到程序根。
 

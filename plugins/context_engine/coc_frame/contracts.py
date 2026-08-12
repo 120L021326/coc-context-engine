@@ -5,6 +5,7 @@ from copy import deepcopy
 from typing import Any
 
 from .coc_adapter import mechanic_result_domain
+from .character_creation import character_concept_schema
 from .rule_library import RULE_SOURCE_IDS
 from .routing import REQUESTABLE_RULES
 from .state_contract import EFFECT_CONTRACTS
@@ -332,6 +333,7 @@ def get_tool_schemas() -> list[dict[str, Any]]:
         },
         ["kinds"],
     )
+    concept_ref = {"$ref": "#/$defs/character_concept_assessment"}
     setup = root(
         [
             obj(
@@ -344,11 +346,18 @@ def get_tool_schemas() -> list[dict[str, Any]]:
                 ["operation"],
                 anyOf=[{"required": ["module"]}, {"required": ["characters"]}, {"required": ["rule_options"]}],
             ),
-            obj({"operation": literal("begin_character")}, ["operation"]),
-            obj({"operation": literal("update_character"), "patch": character_patch()}, ["operation", "patch"]),
             obj(
-                {"operation": literal("finalize_character"), "character": complete_character(), "add_to_session": {"type": "boolean"}},
-                ["operation", "character", "add_to_session"],
+                {"operation": literal("begin_character"), "patch": character_patch(), "concept_assessment": concept_ref},
+                ["operation"],
+                dependentRequired={"patch": ["concept_assessment"]},
+            ),
+            obj(
+                {"operation": literal("update_character"), "patch": character_patch(), "concept_assessment": concept_ref},
+                ["operation", "patch", "concept_assessment"],
+            ),
+            obj(
+                {"operation": literal("finalize_character"), "character": complete_character(), "concept_assessment": concept_ref, "add_to_session": {"type": "boolean"}},
+                ["operation", "character", "concept_assessment", "add_to_session"],
             ),
             obj(
                 {
@@ -372,6 +381,7 @@ def get_tool_schemas() -> list[dict[str, Any]]:
             ),
         ]
     )
+    setup["$defs"] = {"character_concept_assessment": character_concept_schema()}
 
     program = intent_program_schema(mechanic(), effect_template(), event(), list(REQUESTABLE_RULES))
     # One shared definition keeps the provider-visible compiler contract small.

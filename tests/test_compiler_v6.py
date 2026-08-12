@@ -14,6 +14,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT / "plugins/context_engine"))
 
 from coc_frame.assembler import FrameAssembler
+from coc_frame.character_creation import default_character_creation_policy
 from coc_frame.character_store import CharacterStore, profile_from_character
 from coc_frame.contracts import get_tool_schemas
 from coc_frame.engine import CocFrameEngine
@@ -62,6 +63,20 @@ def program(character: str, steps: list[dict], entry: str | None = None) -> dict
     return {"character": character, "entry_step_id": entry or steps[0]["step_id"], "steps": steps}
 
 
+def ordinary_concept(*, summary: str = "现实世界中的普通人类调查员", nonstandard_skills: list[dict] | None = None) -> dict:
+    return {
+        "summary": summary,
+        "origin_type": "setting_native_human",
+        "capability_tier": "ordinary_human",
+        "technology_fit": "not_applicable",
+        "setting_fit": "compatible",
+        "setting_conflicts": [],
+        "supernatural_traits": [],
+        "background_mechanical_claims": [],
+        "nonstandard_skills": nonstandard_skills or [],
+    }
+
+
 class CompilerFixture(unittest.TestCase):
     def setUp(self) -> None:
         self.temp = tempfile.TemporaryDirectory()
@@ -90,6 +105,7 @@ class CompilerFixture(unittest.TestCase):
                     "title": "Demo",
                     "player_summary": "safe",
                     "entry_scene": "a.md",
+                    "character_creation_policy": default_character_creation_policy("Demo 现实人类调查员设定"),
                     "opening_hooks": [
                         {"id": "default", "label": "Test", "premise": "调查员来到测试地点。", "fit": "默认", "default": True}
                     ],
@@ -220,6 +236,83 @@ class PublicContractTests(CompilerFixture):
 
 
 class IntentCompilerTests(CompilerFixture):
+    def test_missing_carried_item_is_rejected_before_world_mutation(self) -> None:
+        self.start()
+        step = deterministic_step("fire", "使用 AK47 开火", "拿着AK47扫射")
+        step["required_resources"] = [{"kind": "carried_item", "label": "AK47"}]
+        before = self.store.state_path.read_bytes()
+        response = json.loads(
+            self.engine.handle_tool_call(
+                "coc_context_turn",
+                {"operation": "compile", "programs": [program("小明", [step])]},
+            )
+        )
+        self.assertFalse(response["ok"])
+        self.assertEqual(response["error_code"], "ungrounded_action_resource")
+        self.assertEqual(response["next_step"], "wait_for_player")
+        self.assertIn("并未持有", response["error"])
+        self.assertEqual(before, self.store.state_path.read_bytes())
+        self.assertFalse(self.store.require_active().world.intent_programs)
+        self.assertFalse(self.store.require_active().world.pending_action_gates)
+
+    def test_firearms_check_without_weapon_reference_is_rejected(self) -> None:
+        self.start()
+        step = ability_step(
+            "fire",
+            "使用 AK47 开火",
+            "拿着AK47扫射",
+            skill="firearms_rifle_shotgun",
+        )
+        before = self.store.state_path.read_bytes()
+        response = json.loads(
+            self.engine.handle_tool_call(
+                "coc_context_turn",
+                {"operation": "compile", "programs": [program("小明", [step])]},
+            )
+        )
+        self.assertFalse(response["ok"])
+        self.assertEqual(response["error_code"], "action_resource_declaration_required")
+        self.assertEqual(response["next_step"], "wait_for_player")
+        self.assertIn("没有引用", response["error"])
+        self.assertEqual(before, self.store.state_path.read_bytes())
+
+    def test_exact_carried_item_grounding_compiles(self) -> None:
+        profile = self.store.characters.load("小明")
+        profile["equipment"] = ["手电筒"]
+        self.store.characters.save(profile, expected_revision=profile["revision"])
+        self.start()
+        step = deterministic_step("shine", "用手电筒照亮角落", "用手电筒照角落")
+        step["required_resources"] = [{"kind": "carried_item", "label": "手电筒"}]
+        ready = self.compile([program("小明", [step])])
+        self.assertEqual(ready["status"], "ready_to_resolve")
+
+    def test_tracked_item_must_be_held_or_in_the_same_scene(self) -> None:
+        self.start()
+        state = self.store.require_active()
+        state.world.scene_records["b.md"] = {
+            "status": "active",
+            "phase": "exploration",
+            "npc_ids": [],
+            "summary": "",
+            "rule_bundle_ids": [],
+        }
+        state.world.item_placements["remote-key"] = {
+            "label": "远处钥匙",
+            "holder": {"type": "scene", "id": "b.md"},
+        }
+        self.store.save(state)
+        step = deterministic_step("unlock", "用远处钥匙开锁", "用远处钥匙开锁")
+        step["required_resources"] = [{"kind": "tracked_item", "item_id": "remote-key"}]
+        response = json.loads(
+            self.engine.handle_tool_call(
+                "coc_context_turn",
+                {"operation": "compile", "programs": [program("小明", [step])]},
+            )
+        )
+        self.assertFalse(response["ok"])
+        self.assertEqual(response["error_code"], "ungrounded_action_resource")
+        self.assertIn("无法接触", response["error"])
+
     def test_extra_program_root_field_has_precise_safe_repair_path(self) -> None:
         self.start()
         invalid = program("小明", [deterministic_step("look", "观察", "观察")])
